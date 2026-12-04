@@ -97,10 +97,17 @@
   function normalise(d) {
     var base = C.defaultData();
     d = d || {};
+    var ver = d.settingsVersion || 1;
     Object.keys(base).forEach(function (k) { if (d[k] == null) d[k] = base[k]; });
     d.settings = Object.assign({}, base.settings, d.settings || {});
     d.settings.mapping = Object.assign({}, d.settings.mapping || base.settings.mapping);
     d.plan = Object.assign({}, base.plan, d.plan || {});
+    if (ver < 2) {
+      // v2: only performance-marketing sources are reported; telecalling "- FB" entries are no longer pulled into Meta.
+      d.settings.fbEnquiryToMeta = false;
+      delete d.settings.paidOnly;
+      d.settingsVersion = 2;
+    }
     return d;
   }
   function fetchPublished() {
@@ -324,19 +331,7 @@
   function channelRows(F) {
     var by = C.group(F, function (r) { return r.ch; });
     var out = [];
-    CHANNELS.forEach(function (c) {
-      var m = by[c.id];
-      if (!m) return;
-      if (c.id === 'other' && F.paidOnly && F.ch !== 'other') {
-        if (!m.other && !m.sv && !m.eoi && !m.bk) return;
-        m = C.derive(Object.assign({}, m, { leads: m.other, ql: 0 }));
-        m.qlp = null; m.cpl = null; m.cpql = null; m.ql = null; m._otherNote = true;
-        // QL for non-paid sources
-        var q = 0; F.leads.forEach(function (r) { if (r.ch === 'other' && r.q === 'Q') q += r.n; });
-        m.ql = q; m.qlp = m.leads ? q / m.leads : null;
-      }
-      out.push({ id: c.id, label: c.label, m: m });
-    });
+    CHANNELS.forEach(function (c) { if (by[c.id]) out.push({ id: c.id, label: c.label, m: by[c.id] }); });
     return out;
   }
 
@@ -353,7 +348,7 @@
     var t = C.total(F);
     var h = filterBar();
     var qlNote = t.leads ? pct(t.qlp) + ' of leads' : '';
-    var tbdNote = t.tbd ? num(t.tbd) + ' still to be qualified' : '';
+    var tbdNote = t.tbd ? num(t.tbd) + ' TBD (to be decided)' : '';
     h += '<section class="kpis">' +
       kpi('Spend', inr(t.spend), F.spend.length ? 'Google + Meta ads' : 'No spend in range') +
       kpi('Leads', num(t.leads), tbdNote) +
@@ -363,16 +358,13 @@
       kpi('Site visits', num(t.sv), t.sv ? 'CPSV ' + inr(t.cpsv) : 'Entered by PropertyPistol') +
       kpi('EOI / bookings', num(t.eoi) + ' / ' + num(t.bk), t.bk ? 'Cost per booking ' + inr(t.cpb) : '') +
       '</section>';
-    if (S.data.settings.paidOnly && t.other && S.filter.ch === 'all') {
-      h += '<p class="note">' + num(t.other) + ' leads from non-paid sources (WhatsApp blast, hoarding, telecalling and similar) are listed under Other sources and kept out of the totals above.</p>';
-    }
     h += '<div class="grid-2">' + targetBlock() + pacingBlock() + '</div>';
 
     var rows = channelRows(F);
-    h += '<section class="panel"><header class="ph"><h2>By channel</h2><span class="ph-note">Website, incoming call and WhatsApp leads count as Google Search. Google-Discovery counts as Demand Gen. Facebook counts as Meta.</span></header>' +
+    h += '<section class="panel"><header class="ph"><h2>By channel</h2><span class="ph-note">Performance-marketing leads only. Website, incoming call and WhatsApp count as Google Search; Google-Discovery as Demand Gen; Facebook as Meta.</span></header>' +
       '<div class="tw"><table class="t"><thead>' + metricHead('Channel') + '</thead><tbody>';
     rows.forEach(function (row) {
-      h += '<tr' + (row.m._otherNote ? ' class="dim"' : '') + '><td>' + chDot(row.id) + esc(row.label) + (row.m._otherNote ? ' <span class="tag">not in totals</span>' : '') + '</td>' + metricCells(row.m.spend ? row.m : Object.assign({}, row.m, { spend: null })) + '</tr>';
+      h += '<tr><td>' + chDot(row.id) + esc(row.label) + '</td>' + metricCells(row.m) + '</tr>';
     });
     h += '</tbody><tfoot><tr><td>Total</td>' + metricCells(t) + '</tr></tfoot></table></div></section>';
 
@@ -390,7 +382,7 @@
       return { label: CH[ch].label, color: COLORS[ch], data: days.map(function (d) { var m = byDay[d + '|' + ch]; return m ? Math.round(m.spend) : 0; }) };
     });
     stackedBars('cSpend', labels, spendSeries, shortMoney);
-    var leadSeries = ['gsearch', 'gdg', 'meta', 'other'].filter(chOn).filter(function (ch) { return ch !== 'other' || !S.data.settings.paidOnly || S.filter.ch === 'other'; }).map(function (ch) {
+    var leadSeries = ['gsearch', 'gdg', 'meta'].filter(chOn).map(function (ch) {
       return { label: CH[ch].label, color: COLORS[ch], data: days.map(function (d) { var m = byDay[d + '|' + ch]; return m ? m.leads : 0; }) };
     });
     stackedBars('cLeads', labels, leadSeries, function (v) { return num(v); });
@@ -398,7 +390,7 @@
   }
   function chOn(ch) { return S.filter.ch === 'all' || S.filter.ch === ch; }
   function paidLegend(withOther) {
-    return ['gsearch', 'gdg', 'meta'].concat(withOther && (!S.data.settings.paidOnly || S.filter.ch === 'other') ? ['other'] : []).filter(chOn)
+    return ['gsearch', 'gdg', 'meta'].filter(chOn)
       .map(function (ch) { return { label: CH[ch].label, color: COLORS[ch] }; });
   }
   function kpi(label, value, sub) {
@@ -416,12 +408,10 @@
   function targetBlock() {
     var ch = S.filter.ch;
     var pc = planContext();
-    var head = '<header class="ph"><h2>Target vs achieved</h2><span class="ph-note">Media plan, ' + esc(C.fmtDay(pc.start)) + ' to ' + esc(C.fmtDayY(pc.end)) + '. Day ' + pc.elapsed + ' of ' + pc.totalDays + '.</span></header>';
-    if (ch === 'other') return '<section class="panel">' + head + '<p class="pad muted">The media plan has no targets for non-paid sources.</p></section>';
+    var head = '<header class="ph"><h2>Target vs achieved</h2><span class="ph-note">Media plan, ' + esc(C.fmtDay(pc.start)) + ' to ' + esc(C.fmtDayY(pc.end)) + '</span></header>';
     var tg = C.planTotals(S.data.plan, ch);
     var F = C.facts(S.data, { from: pc.start, to: pc.end, ch: ch });
     var a = C.total(F);
-    var e = pc.frac;
     var rows = [
       ['Spends', tg.spend, a.spend, inr, 'vol'],
       ['Leads', tg.leads, a.leads, num, 'vol'],
@@ -434,44 +424,34 @@
       ['Bookings', tg.bk, a.bk, num, 'vol'],
       ['EOI', null, a.eoi, num, 'none']
     ];
-    var h = '<section class="panel">' + head + '<div class="tw"><table class="t t-target"><thead><tr><th>Matrix</th><th class="n">Target</th><th class="n">Due by today</th><th class="n">Achieved</th><th>Status</th></tr></thead><tbody>';
+    var h = '<section class="panel">' + head + '<div class="tw"><table class="t t-target"><thead><tr><th>Matrix</th><th class="n">Target</th><th class="n">Achieved</th><th>Against target</th></tr></thead><tbody>';
     rows.forEach(function (row) {
       var target = row[1], got = row[2], f = row[3], kind = row[4];
-      var due = kind === 'vol' && target != null ? target * e : (kind === 'none' ? null : target);
-      var st = statusOf(kind, due, got, target);
-      h += '<tr><td>' + row[0] + '</td><td class="n">' + (target == null ? '–' : f(target)) + '</td><td class="n muted">' + (due == null ? '–' : f(due)) + '</td><td class="n strong">' + f(got) + '</td><td>' + st + '</td></tr>';
+      h += '<tr><td>' + row[0] + '</td><td class="n">' + (target == null ? '–' : f(target)) + '</td><td class="n strong">' + f(got) + '</td><td>' + statusOf(kind, got, target) + '</td></tr>';
     });
     h += '</tbody></table></div></section>';
     return h;
   }
-  function statusOf(kind, due, got, target) {
-    if (kind === 'none' || target == null) return '<span class="muted">No target</span>';
+  function statusOf(kind, got, target) {
+    if (kind === 'none' || target == null || !target) return '<span class="muted">No target</span>';
     if (got == null || !isFinite(got)) return '<span class="muted">Not enough data</span>';
+    if (kind === 'vol') return '<span class="ach"><span class="ach-bar"><i style="width:' + Math.min(100, got / target * 100).toFixed(1) + '%"></i></span>' + pct(got / target) + ' achieved</span>';
     var cls, txt;
-    if (kind === 'vol') {
-      if (!due) return '<span class="muted">Not started</span>';
-      var r = got / due;
-      if (r >= 1.1) { cls = 'good'; txt = 'Ahead, ' + Math.round(r * 100) + '% of due'; }
-      else if (r >= 0.95) { cls = 'good'; txt = 'On pace, ' + Math.round(r * 100) + '% of due'; }
-      else if (r >= 0.8) { cls = 'warn'; txt = 'Slightly behind, ' + Math.round(r * 100) + '%'; }
-      else { cls = 'bad'; txt = 'Behind, ' + Math.round(r * 100) + '% of due'; }
-    } else if (kind === 'cost') {
+    if (kind === 'cost') {
       var d = (got - target) / target;
-      if (d <= 0) { cls = 'good'; txt = Math.round(-d * 100) + '% under target'; }
-      else if (d <= 0.15) { cls = 'warn'; txt = Math.round(d * 100) + '% over target'; }
-      else { cls = 'bad'; txt = Math.round(d * 100) + '% over target'; }
+      cls = d <= 0 ? 'good' : d <= 0.15 ? 'warn' : 'bad';
+      txt = d <= 0 ? Math.round(-d * 100) + '% under target' : Math.round(d * 100) + '% over target';
     } else {
       var pts = (got - target) * 100;
-      if (pts >= 0) { cls = 'good'; txt = '+' + pts.toFixed(1) + ' pts vs target'; }
-      else if (pts > -5) { cls = 'warn'; txt = pts.toFixed(1) + ' pts vs target'; }
-      else { cls = 'bad'; txt = pts.toFixed(1) + ' pts vs target'; }
+      cls = pts >= 0 ? 'good' : pts > -5 ? 'warn' : 'bad';
+      txt = (pts >= 0 ? '+' : '') + pts.toFixed(1) + ' pts vs target';
     }
     return '<span class="st st-' + cls + '"><i></i>' + txt + '</span>';
   }
 
   function pacingBlock() {
     var pc = planContext();
-    var tg = C.planTotals(S.data.plan, S.filter.ch === 'other' ? 'none' : S.filter.ch);
+    var tg = C.planTotals(S.data.plan, S.filter.ch);
     var F = C.facts(S.data, { from: pc.start, to: pc.end, ch: S.filter.ch });
     var a = C.total(F);
     var sentence = '';
@@ -486,7 +466,7 @@
   }
   function drawPacing() {
     var pc = planContext();
-    var tg = C.planTotals(S.data.plan, S.filter.ch === 'other' ? 'none' : S.filter.ch);
+    var tg = C.planTotals(S.data.plan, S.filter.ch);
     var F = C.facts(S.data, { from: pc.start, to: pc.end, ch: S.filter.ch });
     var byDay = C.group(F, function (r) { return r.d; });
     var days = C.dateRange(pc.start, pc.end);
@@ -501,7 +481,7 @@
 
   function statusBlock(F) {
     var stCount = {}, byCh = {}, dead = {};
-    var countable = function (r) { return !F.paidOnly || r.ch !== 'other' || F.ch === 'other'; };
+    var countable = function () { return true; };
     F.leads.forEach(function (r) {
       if (!countable(r)) return;
       stCount[r.st] = (stCount[r.st] || 0) + r.n;
@@ -513,7 +493,7 @@
       return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib) || stCount[b] - stCount[a];
     });
     if (!sts.length) return '';
-    var chs = ['gsearch', 'gdg', 'meta', 'other'].filter(function (c) { return sts.some(function (s) { return byCh[c + '|' + s]; }); });
+    var chs = ['gsearch', 'gdg', 'meta'].filter(function (c) { return sts.some(function (s) { return byCh[c + '|' + s]; }); });
     var h = '<div class="grid-2 wide-left"><section class="panel"><header class="ph"><h2>Where the leads are now</h2><span class="ph-note">Current CRM status of leads created in the selected range</span></header><div class="tw"><table class="t"><thead><tr><th>Status</th>';
     chs.forEach(function (c) { h += '<th class="n">' + chDot(c) + esc(CH[c].short) + '</th>'; });
     h += '<th class="n">Total</th><th class="n">Share</th></tr></thead><tbody>';
@@ -584,7 +564,7 @@
       '</header>';
     h += '<div class="tw"><table class="t"><thead>' + metricHead('Channel') + '</thead><tbody>';
     channelRows(Fs).forEach(function (row) {
-      h += '<tr' + (row.m._otherNote ? ' class="dim"' : '') + '><td>' + chDot(row.id) + esc(row.label) + (row.m._otherNote ? ' <span class="tag">not in totals</span>' : '') + '</td>' + metricCells(row.m.spend ? row.m : Object.assign({}, row.m, { spend: null })) + '</tr>';
+      h += '<tr><td>' + chDot(row.id) + esc(row.label) + '</td>' + metricCells(row.m) + '</tr>';
     });
     h += '</tbody><tfoot><tr><td>Total</td>' + metricCells(ts) + '</tr>' +
       '<tr class="prev"><td>Previous ' + word + ' (' + esc(C.periodLabel(prevKey, gran)) + ')</td>' + metricCells(tp, 'muted') + '</tr>' +
@@ -600,8 +580,7 @@
       '<div class="chart"><canvas id="cPeriod"></canvas></div><p class="hint">Click a ' + word + ' in the chart or the table to open its report above.</p></section>';
 
     // Full table
-    var showOther = !S.data.settings.paidOnly || S.filter.ch === 'other';
-    var leadChs = ['gsearch', 'gdg', 'meta'].concat(showOther ? ['other'] : []).filter(chOn);
+    var leadChs = ['gsearch', 'gdg', 'meta'].filter(chOn);
     h += '<section class="panel"><header class="ph"><h2>' + (gran === 'day' ? 'Day-wise' : gran === 'week' ? 'Week-wise' : 'Month-wise') + ' performance</h2><span class="ph-note">' + esc(C.fmtDayY(r.from)) + ' to ' + esc(C.fmtDayY(r.to)) + '</span><button class="btn btn-sm push" data-act="exportPeriods">Download CSV</button></header>' +
       '<div class="tw"><table class="t t-click"><thead><tr><th>' + (gran === 'day' ? 'Date' : gran === 'week' ? 'Week' : 'Month') + '</th><th class="n">Spend</th><th class="n">Leads</th>' +
       leadChs.map(function (c) { return '<th class="n sub">' + chDot(c) + esc(CH[c].short) + '</th>'; }).join('') +
@@ -609,14 +588,14 @@
     var exportRows = [];
     periods.slice().reverse().forEach(function (p) {
       var m = byP[p] || C.derive(C.emptyM());
-      var cells = leadChs.map(function (c) { var x = byPC[p + '|' + c]; return x ? (c === 'other' && F.paidOnly && F.ch !== 'other' ? x.other : x.leads) : 0; });
+      var cells = leadChs.map(function (c) { var x = byPC[p + '|' + c]; return x ? x.leads : 0; });
       exportRows.push([C.periodLabel(p, gran, true), Math.round(m.spend), m.leads].concat(cells, [m.ql, m.qlp == null ? '' : (m.qlp * 100).toFixed(1), m.cpl == null ? '' : Math.round(m.cpl), m.cpql == null ? '' : Math.round(m.cpql), m.sv, m.cpsv == null ? '' : Math.round(m.cpsv), m.eoi, m.bk]));
       h += '<tr data-period="' + p + '"' + (p === sel ? ' class="sel"' : '') + '><td>' + esc(C.periodLabel(p, gran)) + '</td><td class="n">' + inr(m.spend) + '</td><td class="n strong">' + num(m.leads) + '</td>' +
         cells.map(function (v) { return '<td class="n sub">' + num(v) + '</td>'; }).join('') +
         '<td class="n">' + num(m.ql) + '</td><td class="n">' + pct(m.qlp) + '</td><td class="n">' + inr(m.cpl) + '</td><td class="n">' + inr(m.cpql) + '</td><td class="n">' + num(m.sv) + '</td><td class="n">' + inr(m.cpsv) + '</td><td class="n">' + num(m.eoi) + '</td><td class="n">' + num(m.bk) + '</td></tr>';
     });
     var T = C.total(F);
-    var tcells = leadChs.map(function (c) { var s = 0; Object.keys(byPC).forEach(function (k) { if (k.split('|')[1] === c) s += (c === 'other' && F.paidOnly && F.ch !== 'other') ? byPC[k].other : byPC[k].leads; }); return s; });
+    var tcells = leadChs.map(function (c) { var s = 0; Object.keys(byPC).forEach(function (k) { if (k.split('|')[1] === c) s += byPC[k].leads; }); return s; });
     h += '</tbody><tfoot><tr><td>Total</td><td class="n">' + inr(T.spend) + '</td><td class="n">' + num(T.leads) + '</td>' + tcells.map(function (v) { return '<td class="n sub">' + num(v) + '</td>'; }).join('') +
       '<td class="n">' + num(T.ql) + '</td><td class="n">' + pct(T.qlp) + '</td><td class="n">' + inr(T.cpl) + '</td><td class="n">' + inr(T.cpql) + '</td><td class="n">' + num(T.sv) + '</td><td class="n">' + inr(T.cpsv) + '</td><td class="n">' + num(T.eoi) + '</td><td class="n">' + num(T.bk) + '</td></tr></tfoot></table></div></section>';
     $('#view').innerHTML = h;
@@ -626,7 +605,7 @@
     var labels = periods.map(function (p) { return gran === 'week' ? C.fmtDay(p) : C.periodLabel(p, gran); });
     var pick = function (ix) { S.sel[gran] = periods[ix]; render(); };
     if (M.add) {
-      var chs = ['gsearch', 'gdg', 'meta'].concat(M.k !== 'spend' && showOther ? ['other'] : []).filter(chOn);
+      var chs = ['gsearch', 'gdg', 'meta'].filter(chOn);
       stackedBars('cPeriod', labels, chs.map(function (c) {
         return { label: CH[c].label, color: COLORS[c], data: periods.map(function (p) { var x = byPC[p + '|' + c]; return x ? Math.round(x[M.k]) : 0; }) };
       }), M.f, pick);
@@ -662,7 +641,6 @@
     var h = filterBar();
     var rows = C.group(F, function (x, kind) {
       if (kind === 'manual') return null;
-      if (kind === 'lead' && F.paidOnly && x.ch === 'other' && F.ch !== 'other') return null;
       return (x.c || '(untagged)') + '|' + x.ch;
     });
     var list = Object.keys(rows).map(function (k) { var p = k.split('|'); return { key: p[0], ch: p[1], m: rows[k] }; });
@@ -727,7 +705,9 @@
 
     var gh = ghConfig();
     var pm = S.publishMsg;
-    h += '<div class="grid-2"><section class="panel"><header class="ph"><h2>Publish to GitHub</h2><span class="ph-note">Needs a fine-grained token with Contents: read and write on this repo only</span></header><div class="form pad">' +
+    h += '<div class="grid-2"><section class="panel"><header class="ph"><h2>Publish to GitHub</h2><span class="ph-note">Your uploads sit only in this browser until you publish</span></header><div class="form pad">' +
+      '<p class="small help">This sends the numbers to the repo so the Ratnaakar login sees them. It needs a GitHub token, made once: sign in to GitHub as the account that owns the repo, open <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">New fine-grained token</a>, choose <em>Only select repositories</em> → this repo, set <em>Contents</em> to <em>Read and write</em>, generate, paste it below and tick Remember.</p>' +
+      '' +
       '<div class="row3"><label><span>Owner</span><input id="ghOwner" value="' + esc(gh.owner) + '" placeholder="github-username"></label><label><span>Repository</span><input id="ghRepo" value="' + esc(gh.repo) + '" placeholder="repo-name"></label><label><span>Branch</span><input id="ghBranch" value="' + esc(gh.branch) + '"></label></div>' +
       '<label><span>Token</span><input id="ghToken" type="password" value="' + esc(gh.token) + '" placeholder="github_pat_…" autocomplete="off"></label>' +
       '<label class="check"><input type="checkbox" id="ghRemember"' + (gh.remember ? ' checked' : '') + '> Remember the token on this browser</label>' +
@@ -833,7 +813,7 @@
           if (p.dropped.otherProject) drop.push(p.dropped.otherProject + ' from other projects skipped');
           if (p.dropped.duplicate) drop.push(p.dropped.duplicate + ' duplicate lead numbers skipped');
           var unmapped = Object.keys(p.sources).filter(function (s) { return !S.data.settings.mapping[s.toLowerCase()]; });
-          S.uploadMsg.crm = { text: 'Read ' + p.total + ' leads, ' + C.fmtDay(p.from) + ' to ' + C.fmtDayY(p.to) + '.' + (drop.length ? ' ' + drop.join(', ') + '.' : '') + (unmapped.length ? ' Counted as Other sources: ' + unmapped.join(', ') + '.' : '') };
+          S.uploadMsg.crm = { text: 'Read ' + p.total + ' leads, ' + C.fmtDay(p.from) + ' to ' + C.fmtDayY(p.to) + '.' + (drop.length ? ' ' + drop.join(', ') + '.' : '') + (unmapped.length ? ' Not counted (not performance marketing): ' + unmapped.join(', ') + '.' : '') };
         } else {
           var sp = C.parseSpend(table, kind);
           C.mergeSpend(S.data, sp, kind, file.name);
@@ -885,7 +865,7 @@
   /* ---------------- admin: targets & settings ---------------- */
   function viewTargets() {
     var p = S.data.plan, s = S.data.settings;
-    var h = '<div class="intro"><h2>Targets and settings</h2><p>Targets come from the media plan sent to Ratnaakar. Change the plan period if the budget covers a different window; "due by today" on the Overall tab is worked out from it.</p></div>';
+    var h = '<div class="intro"><h2>Targets and settings</h2><p>Targets come from the media plan sent to Ratnaakar. The plan period sets which dates count towards "Target vs achieved" and the budget pacing chart.</p></div>';
     h += '<section class="panel"><header class="ph"><h2>Media plan targets</h2><button class="btn btn-sm push" data-act="resetPlan">Reset to media plan</button></header><div class="pad form">' +
       '<div class="row3"><label><span>Plan starts</span><input type="date" data-plan="start" value="' + esc(p.start) + '"></label><label><span>Plan ends</span><input type="date" data-plan="end" value="' + esc(p.end) + '"></label><span></span></div></div>' +
       '<div class="tw"><table class="t"><thead><tr><th>Channel</th><th class="n">Budget (₹)</th><th class="n">Leads</th><th class="n">QL</th><th class="n">Site visits</th><th class="n">Bookings</th><th class="n">CPL</th><th class="n">CPQL</th><th class="n">QL %</th><th class="n">CPSV</th></tr></thead><tbody>';
@@ -901,17 +881,16 @@
     var srcs = {};
     S.data.leads.forEach(function (r) { srcs[r.src] = (srcs[r.src] || 0) + r.n; });
     Object.keys(s.mapping).forEach(function (k) { if (!Object.keys(srcs).some(function (x) { return x.toLowerCase() === k; })) srcs[k] = srcs[k] || 0; });
-    h += '<div class="grid-2"><section class="panel"><header class="ph"><h2>CRM source to channel</h2><span class="ph-note">Any source not mapped counts as Other sources</span></header><div class="tw"><table class="t"><thead><tr><th>CRM source</th><th class="n">Leads</th><th>Counts as</th></tr></thead><tbody>';
+    h += '<div class="grid-2"><section class="panel"><header class="ph"><h2>CRM source to channel</h2><span class="ph-note">Only Google Search, Demand Gen and Meta are reported. "Not counted" sources stay out of every number.</span></header><div class="tw"><table class="t"><thead><tr><th>CRM source</th><th class="n">Leads</th><th>Counts as</th></tr></thead><tbody>';
     Object.keys(srcs).sort(function (a, b) { return srcs[b] - srcs[a]; }).forEach(function (src) {
       var cur = s.mapping[src.toLowerCase()] || 'other';
-      h += '<tr><td>' + esc(src) + '</td><td class="n">' + srcs[src] + '</td><td><select data-map="' + esc(src.toLowerCase()) + '">' + CHANNELS.map(function (c) { return '<option value="' + c.id + '"' + (c.id === cur ? ' selected' : '') + '>' + c.label + '</option>'; }).join('') + '</select></td></tr>';
+      h += '<tr><td>' + esc(src) + '</td><td class="n">' + srcs[src] + '</td><td><select data-map="' + esc(src.toLowerCase()) + '">' + CHANNELS.concat([CH.other]).map(function (c) { return '<option value="' + c.id + '"' + (c.id === cur ? ' selected' : '') + '>' + c.label + '</option>'; }).join('') + '</select></td></tr>';
     });
     h += '</tbody></table></div></section>';
     h += '<section class="panel"><header class="ph"><h2>Lead rules</h2></header><div class="pad form">' +
       check('excludeTest', s.excludeTest, 'Leave out test leads', 'Status "Test Lead", or "test" in the customer name or dead-reason comment.') +
       check('excludeBroker', s.excludeBroker, 'Leave out broker leads', 'Status "Broker".') +
-      check('fbEnquiryToMeta', s.fbEnquiryToMeta, 'Count "- FB" enquiries as Meta', 'Telecalling leads logged against "Bird Song … - FB" are Facebook leads entered by the calling team.') +
-      check('paidOnlyInv', !s.paidOnly, 'Count non-paid sources in the totals', 'Off: WhatsApp blast, hoarding, telecalling and similar show under Other sources but stay out of totals, CPL and CPQL.') +
+      check('fbEnquiryToMeta', s.fbEnquiryToMeta, 'Count telecalling "- FB" enquiries as Meta', 'Off by default: telecalling is not a performance-marketing source. Turn on to count Telecalling leads logged against "Bird Song … - FB" as Meta.') +
       '<label><span>CRM project filter (text in Project Name or Enquiry)</span><input data-setting="projectKeyword" value="' + esc(s.projectKeyword) + '"></label>' +
       '<p class="small muted">Rule and mapping changes apply straight away. The project filter applies to the next CRM upload.</p></div></section></div>';
     $('#view').innerHTML = h;
@@ -1001,13 +980,12 @@
         if (S.data.plan.end < S.data.plan.start) { var y = S.data.plan.start; S.data.plan.start = S.data.plan.end; S.data.plan.end = y; }
         saveDraft(); render(); return;
       }
-      if (t.matches('[data-map]')) { S.data.settings.mapping[t.getAttribute('data-map')] = t.value; saveDraft(); toast('Mapping saved.'); return; }
+      if (t.matches('[data-map]')) { S.data.settings.mapping[t.getAttribute('data-map')] = t.value; saveDraft(); toast('Mapping saved.'); render(); return; }
       if (t.matches('[data-setting]')) {
         var sk = t.getAttribute('data-setting');
-        if (sk === 'paidOnlyInv') S.data.settings.paidOnly = !t.checked;
-        else if (t.type === 'checkbox') S.data.settings[sk] = t.checked;
+        if (t.type === 'checkbox') S.data.settings[sk] = t.checked;
         else S.data.settings[sk] = t.value.trim();
-        saveDraft(); toast('Setting saved.');
+        saveDraft(); toast('Setting saved.'); render();
       }
     });
     document.addEventListener('submit', function (e) {

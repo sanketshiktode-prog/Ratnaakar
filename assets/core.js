@@ -8,15 +8,17 @@
   var CHANNELS = [
     { id: 'gsearch', label: 'Google Search', short: 'Search', paid: true },
     { id: 'gdg', label: 'Google Demand Gen', short: 'Demand Gen', paid: true },
-    { id: 'meta', label: 'Meta', short: 'Meta', paid: true },
-    { id: 'other', label: 'Other sources', short: 'Other', paid: false }
+    { id: 'meta', label: 'Meta', short: 'Meta', paid: true }
   ];
   var CH = {};
   CHANNELS.forEach(function (c) { CH[c.id] = c; });
+  // Sources not mapped to a performance-marketing channel are dropped from every report.
+  CH.other = { id: 'other', label: 'Not counted', short: 'Not counted', paid: false };
 
   function defaultData() {
     return {
       version: 1,
+      settingsVersion: 2,
       project: 'Bird Song by Ratnaakar, Ahmedabad',
       updatedAt: null,
       sources: {},
@@ -41,10 +43,9 @@
           'google-discovery': 'gdg',
           'facebook': 'meta'
         },
-        fbEnquiryToMeta: true,
+        fbEnquiryToMeta: false,
         excludeTest: true,
         excludeBroker: false,
-        paidOnly: true,
         projectKeyword: 'bird song',
         campaignPrefix: 'mandate-bird-song-by-ratnaakar-ahmedabad-'
       }
@@ -387,13 +388,13 @@
       if (s.excludeTest && (r.f & 1)) return;
       if (s.excludeBroker && (r.f & 2)) return;
       var ch = leadChannel(r, s);
-      if (!chOk(ch)) return;
+      if (ch === 'other' || !chOk(ch)) return;
       leads.push({ d: r.d, ch: ch, c: r.c, st: r.st, q: r.q, dr: r.dr, src: r.src, vis: r.vis, n: r.n });
     });
     (data.manual || []).forEach(function (r) {
-      if (inR(r.d) && chOk(r.ch)) manual.push(r);
+      if (inR(r.d) && CH[r.ch] && r.ch !== 'other' && chOk(r.ch)) manual.push(r);
     });
-    return { spend: spend, leads: leads, manual: manual, paidOnly: s.paidOnly, ch: f.ch || 'all' };
+    return { spend: spend, leads: leads, manual: manual, paidOnly: false, ch: f.ch || 'all' };
   }
 
   // Groups facts by keyFn(row, kind) -> key. Returns { key: metrics }

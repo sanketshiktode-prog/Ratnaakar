@@ -42,13 +42,13 @@ Until you publish, your uploads and entries are saved only in the browser you us
 
 ## How the numbers are counted
 
-- **Channels**: Website, Incoming_Call_whatsapp and WhatsApp count as Google Search. Google-Discovery counts as Demand Gen. Facebook counts as Meta. CRM enquiries named "… - FB" (Facebook leads logged by telecalling) also count as Meta. You can change any of this in *Targets & settings*.
-- **Other sources** (WhatsApp blast, hoarding, telecalling, OppDoc, brochure) are shown on their own line but kept out of totals, CPL and CPQL. You can switch this.
+- **Channels**: only performance-marketing sources are reported. Website, Incoming_Call_whatsapp and WhatsApp count as Google Search. Google-Discovery counts as Demand Gen. Facebook counts as Meta. You can change this in *Targets & settings*.
+- **Everything else** (AI calling, telecalling, WhatsApp blast, hoarding, OppDoc, brochure and any new source) is left out of every number.
 - **Test leads** are dropped: status "Test Lead", or "test" in the customer name or dead-reason comment.
-- **Leads** count by CRM *Created At Date*. **QL** = Lead Qualifying Status "Q". QL reflects each lead's status at the time of the latest CRM upload.
+- **Leads** count by CRM *Created At Date*. **QL** = Lead Qualifying Status "Q". **TBD** = to be decided. QL reflects each lead's status at the time of the latest CRM upload.
 - **Spend** comes from the Google Ads *Cost* column and the Meta *Amount spent (INR)* column.
 - **Site visits, EOI, bookings** come from what is entered in *Visits & EOI*.
-- **Target vs achieved** uses the media plan (₹13,00,000 · 983 leads · 386 QL · 152 site visits). "Due by today" spreads each target evenly across the plan period set in *Targets & settings* (default 26 Nov to 25 Dec 2026).
+- **Target vs achieved** compares everything achieved inside the plan period (set in *Targets & settings*, default 26 Nov to 25 Dec 2026) with the media plan: ₹13,00,000 · 983 leads · 386 QL · 152 site visits.
 - Google campaigns are matched to CRM leads by campaign name. Meta leads come into the CRM without a campaign tag, so Meta campaigns show spend only.
 
 ## Privacy
