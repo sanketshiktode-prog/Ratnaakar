@@ -9,7 +9,8 @@
   // Login check. Hashes are sha256("username:password"); plain passwords are not stored in the code.
   var USERS = {
     teampistol: { hash: '1640908f5eb7c3aecd51c200b2153e67ff78587c8a5bb6e0a7c0920429a1cb5e', role: 'admin' },
-    teamratnaakar: { hash: '73e272e8a506c0e8d600b9f797b380dcc65fa2bf75336f7711d1e2f5f26644ad', role: 'client' }
+    teamratnaakar: { hash: '73e272e8a506c0e8d600b9f797b380dcc65fa2bf75336f7711d1e2f5f26644ad', role: 'client' },
+    pistolsales: { hash: 'bf9e63b09641e744d9cf10ba9cd62ad46abaabec7937c6384de81d7fbd5c2692', role: 'sales' }
   };
   var DATA_URL = 'data/data.json';
 
@@ -19,7 +20,8 @@
     filter: { preset: 'all', from: '', to: '', ch: 'all' },
     sel: { day: null, week: null, month: null },
     metric: { day: 'spend', week: 'spend', month: 'spend' },
-    charts: [], uploadMsg: {}, publishMsg: null
+    charts: [], uploadMsg: {}, publishMsg: null,
+    pending: { events: [], removed: [], file: '', issues: [] }, salesMsg: null
   };
 
   /* ---------------- utilities ---------------- */
@@ -150,9 +152,10 @@
     S.role = role;
     $('#login').hidden = true;
     $('#app').hidden = false;
-    $('#roleTag').textContent = role === 'admin' ? 'PropertyPistol team' : 'Ratnaakar team';
+    $('#roleTag').textContent = role === 'admin' ? 'PropertyPistol team' : role === 'sales' ? 'PropertyPistol sales' : 'Ratnaakar team';
     document.body.classList.toggle('is-admin', role === 'admin');
-    if (role === 'admin') loadXLSX().catch(function () { /* reported when a file needs it */ });
+    if (role === 'admin' || role === 'sales') loadXLSX().catch(function () { /* reported when a file needs it */ });
+    if (role === 'sales') S.tab = 'sales';
     $('#view').innerHTML = '<p class="muted pad">Loading data…</p>';
     fetchPublished().then(function (d) { S.published = d; }, function (e) { S.loadError = e; S.published = null; })
       .then(function () {
@@ -162,7 +165,7 @@
         else S.data = normalise(null);
         var span = C.dataSpan(S.data);
         if (span.to) { S.sel.day = span.to; S.sel.week = C.weekStart(span.to); S.sel.month = C.monthKey(span.to); }
-        if (role !== 'admin' && ['uploads', 'visits', 'targets'].indexOf(S.tab) >= 0) S.tab = 'overall';
+        if (!tabAllowed(S.tab)) S.tab = role === 'sales' ? 'sales' : 'overall';
         renderShell();
         render();
       });
@@ -175,14 +178,19 @@
     { id: 'weekly', label: 'Weekly' },
     { id: 'monthly', label: 'Monthly' },
     { id: 'campaigns', label: 'Campaigns' },
-    { id: 'uploads', label: 'Data & publish', admin: true },
-    { id: 'visits', label: 'Visits & EOI', admin: true },
-    { id: 'targets', label: 'Targets & settings', admin: true }
+    { id: 'sales', label: 'Sales upload', admin: true, roles: ['admin', 'sales'] },
+    { id: 'uploads', label: 'Data & publish', admin: true, roles: ['admin'] },
+    { id: 'visits', label: 'Manual adjustments', admin: true, roles: ['admin'] },
+    { id: 'targets', label: 'Targets & settings', admin: true, roles: ['admin'] }
   ];
+  function tabAllowed(id) {
+    var t = TABS.filter(function (x) { return x.id === id; })[0];
+    return !!t && (!t.roles || t.roles.indexOf(S.role) >= 0);
+  }
   function renderShell() {
     var html = '', addedSep = false;
     TABS.forEach(function (t) {
-      if (t.admin && S.role !== 'admin') return;
+      if (!tabAllowed(t.id)) return;
       if (t.admin && !addedSep) { html += '<span class="tab-sep" aria-hidden="true"></span>'; addedSep = true; }
       html += '<button class="tab' + (S.tab === t.id ? ' on' : '') + '" data-tab="' + t.id + '">' + t.label + '</button>';
     });
@@ -316,6 +324,7 @@
     { k: 'cpl', label: 'CPL', f: inr },
     { k: 'cpql', label: 'CPQL', f: inr },
     { k: 'sv', label: 'Site visits', f: num },
+    { k: 'vcm', label: 'VCM', f: num },
     { k: 'cpsv', label: 'CPSV', f: inr },
     { k: 'eoi', label: 'EOI', f: num },
     { k: 'bk', label: 'Bookings', f: num }
@@ -337,7 +346,7 @@
 
   /* ---------------- views ---------------- */
   function emptyState() {
-    return '<div class="empty"><h2>No data yet</h2><p>' + (S.role === 'admin'
+    return '<div class="empty"><h2>No data yet</h2><p>' + (S.role === 'admin' || S.role === 'sales'
       ? 'Upload the Google Ads report, the Meta report and the CRM lead dump under <a href="#" data-tab="uploads">Data &amp; publish</a>.'
       : 'The PropertyPistol team has not published data for this mandate yet.') + '</p>' +
       (S.loadError ? '<p class="muted small">data/data.json could not be loaded (' + esc(S.loadError.message) + '). If you opened index.html straight from your computer, open it through GitHub Pages instead.</p>' : '') + '</div>';
@@ -355,7 +364,7 @@
       kpi('Qualified leads', num(t.ql), qlNote) +
       kpi('CPL', inr(t.cpl), 'Cost per lead') +
       kpi('CPQL', inr(t.cpql), 'Cost per qualified lead') +
-      kpi('Site visits', num(t.sv), t.sv ? 'CPSV ' + inr(t.cpsv) : 'Entered by PropertyPistol') +
+      kpi('Site visits', num(t.sv), (t.vcm ? num(t.vcm) + ' VCM · ' : '') + (t.sv ? 'CPSV ' + inr(t.cpsv) : 'From the sales team')) +
       kpi('EOI / bookings', num(t.eoi) + ' / ' + num(t.bk), t.bk ? 'Cost per booking ' + inr(t.cpb) : '') +
       '</section>';
     h += '<div class="grid-2">' + targetBlock() + pacingBlock() + '</div>';
@@ -584,22 +593,22 @@
     h += '<section class="panel"><header class="ph"><h2>' + (gran === 'day' ? 'Day-wise' : gran === 'week' ? 'Week-wise' : 'Month-wise') + ' performance</h2><span class="ph-note">' + esc(C.fmtDayY(r.from)) + ' to ' + esc(C.fmtDayY(r.to)) + '</span><button class="btn btn-sm push" data-act="exportPeriods">Download CSV</button></header>' +
       '<div class="tw"><table class="t t-click"><thead><tr><th>' + (gran === 'day' ? 'Date' : gran === 'week' ? 'Week' : 'Month') + '</th><th class="n">Spend</th><th class="n">Leads</th>' +
       leadChs.map(function (c) { return '<th class="n sub">' + chDot(c) + esc(CH[c].short) + '</th>'; }).join('') +
-      '<th class="n">QL</th><th class="n">QL %</th><th class="n">CPL</th><th class="n">CPQL</th><th class="n">Site visits</th><th class="n">CPSV</th><th class="n">EOI</th><th class="n">Bookings</th></tr></thead><tbody>';
+      '<th class="n">QL</th><th class="n">QL %</th><th class="n">CPL</th><th class="n">CPQL</th><th class="n">Site visits</th><th class="n">VCM</th><th class="n">CPSV</th><th class="n">EOI</th><th class="n">Bookings</th></tr></thead><tbody>';
     var exportRows = [];
     periods.slice().reverse().forEach(function (p) {
       var m = byP[p] || C.derive(C.emptyM());
       var cells = leadChs.map(function (c) { var x = byPC[p + '|' + c]; return x ? x.leads : 0; });
-      exportRows.push([C.periodLabel(p, gran, true), Math.round(m.spend), m.leads].concat(cells, [m.ql, m.qlp == null ? '' : (m.qlp * 100).toFixed(1), m.cpl == null ? '' : Math.round(m.cpl), m.cpql == null ? '' : Math.round(m.cpql), m.sv, m.cpsv == null ? '' : Math.round(m.cpsv), m.eoi, m.bk]));
+      exportRows.push([C.periodLabel(p, gran, true), Math.round(m.spend), m.leads].concat(cells, [m.ql, m.qlp == null ? '' : (m.qlp * 100).toFixed(1), m.cpl == null ? '' : Math.round(m.cpl), m.cpql == null ? '' : Math.round(m.cpql), m.sv, m.vcm, m.cpsv == null ? '' : Math.round(m.cpsv), m.eoi, m.bk]));
       h += '<tr data-period="' + p + '"' + (p === sel ? ' class="sel"' : '') + '><td>' + esc(C.periodLabel(p, gran)) + '</td><td class="n">' + inr(m.spend) + '</td><td class="n strong">' + num(m.leads) + '</td>' +
         cells.map(function (v) { return '<td class="n sub">' + num(v) + '</td>'; }).join('') +
-        '<td class="n">' + num(m.ql) + '</td><td class="n">' + pct(m.qlp) + '</td><td class="n">' + inr(m.cpl) + '</td><td class="n">' + inr(m.cpql) + '</td><td class="n">' + num(m.sv) + '</td><td class="n">' + inr(m.cpsv) + '</td><td class="n">' + num(m.eoi) + '</td><td class="n">' + num(m.bk) + '</td></tr>';
+        '<td class="n">' + num(m.ql) + '</td><td class="n">' + pct(m.qlp) + '</td><td class="n">' + inr(m.cpl) + '</td><td class="n">' + inr(m.cpql) + '</td><td class="n">' + num(m.sv) + '</td><td class="n">' + num(m.vcm) + '</td><td class="n">' + inr(m.cpsv) + '</td><td class="n">' + num(m.eoi) + '</td><td class="n">' + num(m.bk) + '</td></tr>';
     });
     var T = C.total(F);
     var tcells = leadChs.map(function (c) { var s = 0; Object.keys(byPC).forEach(function (k) { if (k.split('|')[1] === c) s += byPC[k].leads; }); return s; });
     h += '</tbody><tfoot><tr><td>Total</td><td class="n">' + inr(T.spend) + '</td><td class="n">' + num(T.leads) + '</td>' + tcells.map(function (v) { return '<td class="n sub">' + num(v) + '</td>'; }).join('') +
-      '<td class="n">' + num(T.ql) + '</td><td class="n">' + pct(T.qlp) + '</td><td class="n">' + inr(T.cpl) + '</td><td class="n">' + inr(T.cpql) + '</td><td class="n">' + num(T.sv) + '</td><td class="n">' + inr(T.cpsv) + '</td><td class="n">' + num(T.eoi) + '</td><td class="n">' + num(T.bk) + '</td></tr></tfoot></table></div></section>';
+      '<td class="n">' + num(T.ql) + '</td><td class="n">' + pct(T.qlp) + '</td><td class="n">' + inr(T.cpl) + '</td><td class="n">' + inr(T.cpql) + '</td><td class="n">' + num(T.sv) + '</td><td class="n">' + num(T.vcm) + '</td><td class="n">' + inr(T.cpsv) + '</td><td class="n">' + num(T.eoi) + '</td><td class="n">' + num(T.bk) + '</td></tr></tfoot></table></div></section>';
     $('#view').innerHTML = h;
-    S._export = { head: ['Period', 'Spend', 'Leads'].concat(leadChs.map(function (c) { return 'Leads ' + CH[c].short; }), ['QL', 'QL %', 'CPL', 'CPQL', 'Site visits', 'CPSV', 'EOI', 'Bookings']), rows: exportRows, name: 'bird-song-' + gran + '-report.csv' };
+    S._export = { head: ['Period', 'Spend', 'Leads'].concat(leadChs.map(function (c) { return 'Leads ' + CH[c].short; }), ['QL', 'QL %', 'CPL', 'CPQL', 'Site visits', 'VCM', 'CPSV', 'EOI', 'Bookings']), rows: exportRows, name: 'bird-song-' + gran + '-report.csv' };
     S._periods = periods;
 
     var labels = periods.map(function (p) { return gran === 'week' ? C.fmtDay(p) : C.periodLabel(p, gran); });
@@ -640,14 +649,14 @@
     var F = C.facts(S.data, { from: r.from, to: r.to, ch: S.filter.ch });
     var h = filterBar();
     var rows = C.group(F, function (x, kind) {
-      if (kind === 'manual') return null;
+      if (kind === 'manual' && !x.fromSales) return null;
       return (x.c || '(untagged)') + '|' + x.ch;
     });
     var list = Object.keys(rows).map(function (k) { var p = k.split('|'); return { key: p[0], ch: p[1], m: rows[k] }; });
     var order = { gsearch: 0, gdg: 1, meta: 2, other: 3 };
     list.sort(function (a, b) { return (order[a.ch] - order[b.ch]) || (b.m.spend - a.m.spend) || (b.m.leads - a.m.leads); });
-    h += '<section class="panel"><header class="ph"><h2>Campaign performance</h2><span class="ph-note">Google campaigns are matched to CRM leads by campaign name. Meta leads arrive without a campaign tag, so Meta campaigns show spend only and Meta leads sit on one line.</span></header>' +
-      '<div class="tw"><table class="t"><thead><tr><th>Campaign</th><th>Channel</th><th>Type</th><th class="n">Spend</th><th class="n">Share of spend</th><th class="n">Leads</th><th class="n">QL</th><th class="n">QL %</th><th class="n">CPL</th><th class="n">CPQL</th></tr></thead><tbody>';
+    h += '<section class="panel"><header class="ph"><h2>Campaign performance</h2><span class="ph-note">Google campaigns are matched to CRM leads by campaign name; visits and EOI follow the lead. Meta leads arrive without a campaign tag, so Meta campaigns show spend only and Meta leads sit on one line. Manual adjustments are not split by campaign.</span></header>' +
+      '<div class="tw"><table class="t"><thead><tr><th>Campaign</th><th>Channel</th><th>Type</th><th class="n">Spend</th><th class="n">Share of spend</th><th class="n">Leads</th><th class="n">QL</th><th class="n">QL %</th><th class="n">CPL</th><th class="n">CPQL</th><th class="n">Site visits</th><th class="n">VCM</th><th class="n">EOI</th></tr></thead><tbody>';
     var tot = C.total(F);
     list.forEach(function (x) {
       var lab = x.key === '(untagged)' ? { short: x.ch === 'meta' ? 'Meta leads (no campaign tag in CRM)' : 'Leads with no campaign tag', full: '' } : campLabel(x.key);
@@ -656,9 +665,10 @@
       h += '<tr><td title="' + esc(lab.full) + '">' + (x.key === '(untagged)' ? '<span class="muted">' + esc(lab.short) + '</span>' : '<span class="mono">' + esc(lab.short) + '</span>') + (noSpend && x.key !== '(untagged)' ? ' <span class="tag">not in spend report</span>' : '') + '</td><td>' + chDot(x.ch) + esc(CH[x.ch].short) + '</td><td class="muted">' + esc(c ? c.type : '') + '</td>' +
         '<td class="n">' + (noSpend ? '–' : inr(x.m.spend)) + '</td><td class="n muted">' + (noSpend || !tot.spend ? '–' : pct(x.m.spend / tot.spend)) + '</td>' +
         '<td class="n strong">' + (x.ch === 'meta' && x.key !== '(untagged)' && !x.m.leads ? '<span class="muted">n/a</span>' : num(x.m.leads)) + '</td><td class="n">' + (x.ch === 'meta' && x.key !== '(untagged)' && !x.m.leads ? '<span class="muted">n/a</span>' : num(x.m.ql)) + '</td><td class="n">' + pct(x.m.qlp) + '</td>' +
-        '<td class="n">' + (x.m.leads && x.m.spend ? inr(x.m.cpl) : '–') + '</td><td class="n">' + (x.m.ql && x.m.spend ? inr(x.m.cpql) : '–') + '</td></tr>';
+        '<td class="n">' + (x.m.leads && x.m.spend ? inr(x.m.cpl) : '–') + '</td><td class="n">' + (x.m.ql && x.m.spend ? inr(x.m.cpql) : '–') + '</td>' +
+        '<td class="n">' + num(x.m.sv) + '</td><td class="n">' + num(x.m.vcm) + '</td><td class="n">' + num(x.m.eoi) + '</td></tr>';
     });
-    h += '</tbody><tfoot><tr><td colspan="3">Total</td><td class="n">' + inr(tot.spend) + '</td><td class="n">100%</td><td class="n">' + num(tot.leads) + '</td><td class="n">' + num(tot.ql) + '</td><td class="n">' + pct(tot.qlp) + '</td><td class="n">' + inr(tot.cpl) + '</td><td class="n">' + inr(tot.cpql) + '</td></tr></tfoot></table></div></section>';
+    h += '</tbody><tfoot><tr><td colspan="3">Total</td><td class="n">' + inr(tot.spend) + '</td><td class="n">100%</td><td class="n">' + num(tot.leads) + '</td><td class="n">' + num(tot.ql) + '</td><td class="n">' + pct(tot.qlp) + '</td><td class="n">' + inr(tot.cpl) + '</td><td class="n">' + inr(tot.cpql) + '</td><td class="n">' + num(tot.sv) + '</td><td class="n">' + num(tot.vcm) + '</td><td class="n">' + num(tot.eoi) + '</td></tr></tfoot></table></div></section>';
 
     // day-wise campaign spend grid
     var days = r.from ? C.dateRange(r.from, r.to) : [];
@@ -708,14 +718,17 @@
     h += '<div class="grid-2"><section class="panel"><header class="ph"><h2>Publish to GitHub</h2><span class="ph-note">Your uploads sit only in this browser until you publish</span></header><div class="form pad">' +
       '<p class="small help">This sends the numbers to the repo so the Ratnaakar login sees them. It needs a GitHub token, made once: sign in to GitHub as the account that owns the repo, open <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">New fine-grained token</a>, choose <em>Only select repositories</em> → this repo, set <em>Contents</em> to <em>Read and write</em>, generate, paste it below and tick Remember.</p>' +
       '' +
-      '<div class="row3"><label><span>Owner</span><input id="ghOwner" value="' + esc(gh.owner) + '" placeholder="github-username"></label><label><span>Repository</span><input id="ghRepo" value="' + esc(gh.repo) + '" placeholder="repo-name"></label><label><span>Branch</span><input id="ghBranch" value="' + esc(gh.branch) + '"></label></div>' +
-      '<label><span>Token</span><input id="ghToken" type="password" value="' + esc(gh.token) + '" placeholder="github_pat_…" autocomplete="off"></label>' +
-      '<label class="check"><input type="checkbox" id="ghRemember"' + (gh.remember ? ' checked' : '') + '> Remember the token on this browser</label>' +
+      ghFields(gh) +
       '<div class="actions"><button class="btn btn-ink" data-act="publish">Publish now</button>' + (pm ? '<span class="pub-msg ' + (pm.err ? 'err' : 'ok') + '">' + esc(pm.text) + '</span>' : '') + '</div></div></section>' +
       '<section class="panel"><header class="ph"><h2>Without a token</h2></header><div class="pad"><p class="small">Download the data file and upload it to the repo\'s <span class="mono">data</span> folder from the GitHub website (Add file, Upload files). The result is the same.</p>' +
       '<div class="actions"><button class="btn" data-act="download">Download data.json</button><button class="btn" data-act="pick" data-kind="json">Load a data.json</button>' + (hasDraft() ? '<button class="btn btn-quiet" data-act="discard">Discard unpublished changes</button>' : '') + '</div>' +
       '<p class="small muted">Last published: ' + esc(stamp(S.published && S.published.updatedAt)) + '.</p></div></section></div>';
     $('#view').innerHTML = h;
+  }
+  function ghFields(gh) {
+    return '<div class="row3"><label><span>Owner</span><input id="ghOwner" value="' + esc(gh.owner) + '" placeholder="github-username"></label><label><span>Repository</span><input id="ghRepo" value="' + esc(gh.repo) + '" placeholder="repo-name"></label><label><span>Branch</span><input id="ghBranch" value="' + esc(gh.branch) + '"></label></div>' +
+      '<label><span>Token</span><input id="ghToken" type="password" value="' + esc(gh.token) + '" placeholder="github_pat_…" autocomplete="off"></label>' +
+      '<label class="check"><input type="checkbox" id="ghRemember"' + (gh.remember ? ' checked' : '') + '> Remember the token on this browser</label>';
   }
   function ghConfig() {
     var saved = store.get('bs.gh') || {}, sess = store.get('bs.ghtoken', true);
@@ -728,6 +741,7 @@
     return { owner: owner || '', repo: repo || '', branch: saved.branch || 'main', token: saved.token || sess || '', remember: !!saved.token };
   }
   function readGhForm() {
+    if (!$('#ghOwner')) return ghConfig();
     var g = { owner: $('#ghOwner').value.trim(), repo: $('#ghRepo').value.trim(), branch: $('#ghBranch').value.trim() || 'main', token: $('#ghToken').value.trim(), remember: $('#ghRemember').checked };
     store.set('bs.gh', { owner: g.owner, repo: g.repo, branch: g.branch, token: g.remember ? g.token : '' });
     store.set('bs.ghtoken', g.token, true);
@@ -738,34 +752,59 @@
     for (var i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
     return btoa(bin);
   }
-  function publish() {
+  function b64decodeUtf8(b64) {
+    var bin = atob(String(b64 || '').replace(/\s/g, '')), bytes = new Uint8Array(bin.length);
+    for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return new TextDecoder('utf-8').decode(bytes);
+  }
+  // Reads the live data.json from GitHub, lets `build(remote)` produce the new file, writes it back.
+  // Retries once if someone else published in between.
+  function pushData(build, setMsg) {
     var g = readGhForm();
-    if (!g.owner || !g.repo || !g.token) { S.publishMsg = { err: true, text: 'Fill in owner, repository and token first.' }; render(); return; }
-    var out = clone(S.data); out.updatedAt = new Date().toISOString();
+    if (!g.owner || !g.repo || !g.token) return Promise.reject(new Error('Fill in owner, repository and token first.'));
     var url = 'https://api.github.com/repos/' + encodeURIComponent(g.owner) + '/' + encodeURIComponent(g.repo) + '/contents/' + DATA_URL;
     var headers = { Authorization: 'Bearer ' + g.token, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' };
-    S.publishMsg = { text: 'Publishing…' }; render();
-    fetch(url + '?ref=' + encodeURIComponent(g.branch), { headers: headers, cache: 'no-store' })
-      .then(function (r) {
-        if (r.status === 404) return null;
-        if (r.status === 401) throw new Error('GitHub rejected the token (401). Check that it has not expired.');
-        if (!r.ok) throw new Error('GitHub answered ' + r.status + ' when reading the current file.');
-        return r.json();
-      })
-      .then(function (cur) {
-        var body = { message: 'Update Bird Song dashboard data (' + todayIST() + ')', content: b64utf8(JSON.stringify(out)), branch: g.branch };
-        if (cur && cur.sha) body.sha = cur.sha;
-        return fetch(url, { method: 'PUT', headers: headers, body: JSON.stringify(body) });
-      })
-      .then(function (r) {
-        if (r.ok) return r.json();
-        return r.json().catch(function () { return {}; }).then(function (j) {
-          var why = j && j.message ? j.message : 'HTTP ' + r.status;
-          if (r.status === 403 || r.status === 404) why += '. The token needs Contents: read and write on ' + g.owner + '/' + g.repo + '.';
-          throw new Error('Publish failed: ' + why);
+    var attempt = function (n) {
+      return fetch(url + '?ref=' + encodeURIComponent(g.branch) + '&t=' + Date.now(), { headers: headers, cache: 'no-store' })
+        .then(function (r) {
+          if (r.status === 404) return null;
+          if (r.status === 401) throw new Error('GitHub rejected the token (401). Check that it has not expired.');
+          if (!r.ok) throw new Error('GitHub answered ' + r.status + ' when reading the current file.');
+          return r.json();
+        })
+        .then(function (cur) {
+          if (!cur || cur.content) return cur;
+          // Files over 1 MB come back without content: fetch the raw file.
+          return fetch(url + '?ref=' + encodeURIComponent(g.branch), { headers: Object.assign({}, headers, { Accept: 'application/vnd.github.raw+json' }), cache: 'no-store' })
+            .then(function (r) { return r.text(); }).then(function (t) { cur.rawText = t; return cur; });
+        })
+        .then(function (cur) {
+          var remote = null;
+          if (cur) { try { remote = normalise(JSON.parse(cur.rawText != null ? cur.rawText : b64decodeUtf8(cur.content))); } catch (e) { remote = null; } }
+          var out = build(remote);
+          out.updatedAt = new Date().toISOString();
+          var body = { message: 'Update Bird Song dashboard data (' + todayIST() + ')', content: b64utf8(JSON.stringify(out)), branch: g.branch };
+          if (cur && cur.sha) body.sha = cur.sha;
+          return fetch(url, { method: 'PUT', headers: headers, body: JSON.stringify(body) }).then(function (r) {
+            if (r.ok) return out;
+            if ((r.status === 409 || r.status === 422) && n < 1) return attempt(n + 1);
+            return r.json().catch(function () { return {}; }).then(function (j) {
+              var why = j && j.message ? j.message : 'HTTP ' + r.status;
+              if (r.status === 403 || r.status === 404) why += '. The token needs Contents: read and write on ' + g.owner + '/' + g.repo + '.';
+              throw new Error('Publish failed: ' + why);
+            });
+          });
         });
-      })
-      .then(function () {
+    };
+    if (setMsg) setMsg({ text: 'Publishing…' });
+    return attempt(0);
+  }
+  function publish() {
+    readGhForm();
+    S.publishMsg = { text: 'Publishing…' }; render();
+    // Keep visits/EOI that the sales team published after this browser's draft began.
+    pushData(function (remote) { var out = clone(S.data); return remote ? C.unionSales(out, remote) : out; })
+      .then(function (out) {
         S.data = out; S.published = clone(out);
         store.del('bs.draft');
         S.publishMsg = { text: 'Published at ' + stamp(out.updatedAt) + '. GitHub Pages refreshes in about a minute.' };
@@ -773,6 +812,7 @@
       })
       .catch(function (e) { S.publishMsg = { err: true, text: e.message || String(e) }; render(); });
   }
+
   function download(name, text, type) {
     var blob = new Blob([text], { type: type || 'application/json' });
     var a = document.createElement('a');
@@ -785,7 +825,7 @@
     var inp = document.createElement('input');
     inp.type = 'file';
     var u = UPLOADS.filter(function (x) { return x.id === kind; })[0];
-    inp.accept = kind === 'json' ? '.json,application/json' : (u ? u.accept : '');
+    inp.accept = kind === 'json' ? '.json,application/json' : kind === 'sales' ? '.xlsx,.xls,.csv' : (u ? u.accept : '');
     inp.style.display = 'none';
     inp.addEventListener('change', function () { if (inp.files && inp.files[0]) handleFile(kind, inp.files[0]); inp.remove(); });
     document.body.appendChild(inp);
@@ -803,6 +843,12 @@
           if (!Array.isArray(d.spend) || !Array.isArray(d.leads)) throw new Error('That JSON is not a dashboard data file.');
           S.data = d; saveDraft();
           toast('Loaded ' + file.name + '. Publish to make it live.');
+          return;
+        }
+        if (kind === 'sales') {
+          var p0 = C.parseSales(C.readSheets(buf, file.name, X), salesWindow());
+          S.pending = { events: p0.events, removed: S.pending.removed || [], file: file.name, issues: p0.issues, counts: p0.counts };
+          S.salesMsg = null;
           return;
         }
         var table = C.readTable(buf, file.name, X);
@@ -825,10 +871,87 @@
         if (span.to) { S.sel.day = span.to; S.sel.week = C.weekStart(span.to); S.sel.month = C.monthKey(span.to); }
         saveDraft();
       }).catch(function (e) {
+        if (kind === 'sales') { S.pending = { events: [], removed: S.pending.removed || [], file: '', issues: [] }; S.salesMsg = { err: true, text: e.message || String(e) }; return; }
         S.uploadMsg[kind] = { err: true, text: e.message || String(e) };
       }).then(function () { setUpdated(); render(); });
     };
     reader.readAsArrayBuffer(file);
+  }
+
+  /* ---------------- sales team upload ---------------- */
+  function salesWindow() {
+    var span = C.dataSpan(S.data), p = S.data.plan || {};
+    var from = [p.start, span.from].filter(Boolean).sort()[0] || '2026-01-01';
+    return { from: C.addDays(from, -30), to: C.addDays(todayIST(), 1) };
+  }
+  var TYPE_LABEL = { sv: 'Site visit', vcm: 'VCM', eoi: 'EOI', bk: 'Booking' };
+  function mapCell(e) {
+    var m = C.salesChannel(S.data, e);
+    if (m.ch === 'other') return '<span class="muted">Not counted' + (m.via === 'test' ? ' (test lead)' : m.src ? ' (' + esc(m.src) + ')' : '') + '</span>';
+    var camp = m.c ? ' <span class="mono muted">' + esc(campLabel(m.c).short) + '</span>' : '';
+    return chDot(m.ch) + esc(CH[m.ch].short) + camp + (m.via === 'sheet' ? ' <span class="tag" title="Lead number not in the CRM dump yet, so the Source column of the sales file was used">from sheet</span>' : '');
+  }
+  function viewSales() {
+    var P = S.pending, isAdmin = S.role === 'admin';
+    var h = '<div class="intro"><h2>Sales upload: visits, VCM, EOI, bookings</h2><p>Upload the Ratnaakar sales sheet (Visits and EOI tabs; a Booking tab works the same way). Each row is matched to its campaign and platform by Lead Number from the CRM dump. Only Google Search, Demand Gen and Meta leads are counted on the dashboard. Uploading the same sheet again is safe: a lead counts once per type per date.</p></div>';
+    h += '<section class="panel upl" data-drop="sales"><header class="ph"><h2>1. Upload the sales sheet</h2></header><div class="up-body">' +
+      '<div class="up-drop"><button class="btn btn-ink" data-act="pick" data-kind="sales">Choose file</button><span class="small muted">or drop the .xlsx here</span></div>' +
+      (S.salesMsg ? '<p class="up-msg ' + (S.salesMsg.err ? 'err' : 'ok') + '">' + esc(S.salesMsg.text) + '</p>' : '') + '</div></section>';
+
+    if (P.events.length || (P.removed && P.removed.length)) {
+      var cnt = P.counts || {};
+      h += '<section class="panel"><header class="ph"><h2>2. Check and publish</h2><span class="ph-note">' + esc(P.file || '') + (P.events.length ? ': ' + [cnt.sv ? cnt.sv + ' site visits' : '', cnt.vcm ? cnt.vcm + ' VCM' : '', cnt.eoi ? cnt.eoi + ' EOI' : '', cnt.bk ? cnt.bk + ' bookings' : ''].filter(Boolean).join(', ') : '') + (P.removed.length ? '; ' + P.removed.length + ' row(s) to remove' : '') + '</span></header>';
+      if (P.issues && P.issues.length) h += '<ul class="issues">' + P.issues.map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('') + '</ul>';
+      if (P.events.length) {
+        h += '<div class="tw"><table class="t"><thead><tr><th>Lead number</th><th>Type</th><th>Date</th><th>Source in sheet</th><th>Counts as</th></tr></thead><tbody>';
+        P.events.forEach(function (e) {
+          h += '<tr><td class="mono">' + esc(e.lead) + '</td><td>' + TYPE_LABEL[e.t] + '</td><td>' + esc(C.fmtDayY(e.d)) + (e.was ? ' <span class="tag" title="Excel had this as ' + esc(C.fmtDayY(e.was)) + '">fixed from ' + esc(C.fmtDay(e.was)) + '</span>' : '') + '</td><td class="muted">' + esc(e.src) + '</td><td>' + mapCell(e) + '</td></tr>';
+        });
+        h += '</tbody></table></div>';
+      }
+      h += '<div class="pad">';
+      if (isAdmin) {
+        h += '<div class="actions"><button class="btn btn-ink" data-act="salesApply">Add to dashboard data</button><button class="btn btn-quiet" data-act="salesCancel">Cancel</button><span class="small muted">Then publish from the yellow bar.</span></div>';
+      } else {
+        var gh = ghConfig();
+        h += '<div class="form">' + (gh.token ? '<details class="ghbox"><summary>GitHub settings (saved)</summary>' + ghFields(gh) + '</details>' : '<p class="small help">First time on this computer: paste the GitHub token the PropertyPistol team gave you and tick Remember. You will not be asked again on this browser.</p>' + ghFields(gh)) +
+          '<div class="actions"><button class="btn btn-ink" data-act="salesPublish">Publish to dashboard</button><button class="btn btn-quiet" data-act="salesCancel">Cancel</button>' +
+          (S.salesPubMsg ? '<span class="pub-msg ' + (S.salesPubMsg.err ? 'err' : 'ok') + '">' + esc(S.salesPubMsg.text) + '</span>' : '') + '</div></div>';
+      }
+      h += '</div></section>';
+    } else if (S.salesPubMsg && !S.salesPubMsg.err) {
+      h += '<p class="up-msg ok pad">' + esc(S.salesPubMsg.text) + '</p>';
+    }
+
+    var list = (S.data.sales || []).slice().sort(function (x, y) { return x.d < y.d ? 1 : x.d > y.d ? -1 : x.t < y.t ? -1 : 1; });
+    var tot = { sv: 0, vcm: 0, eoi: 0, bk: 0 }, counted = { sv: 0, vcm: 0, eoi: 0, bk: 0 };
+    list.forEach(function (e) { tot[e.t]++; if (C.salesChannel(S.data, e).ch !== 'other') counted[e.t]++; });
+    h += '<section class="panel"><header class="ph"><h2>Uploaded so far</h2><span class="ph-note">Counted on the dashboard: ' + counted.sv + ' site visits, ' + counted.vcm + ' VCM, ' + counted.eoi + ' EOI, ' + counted.bk + ' bookings (of ' + list.length + ' rows uploaded)</span></header>' +
+      '<div class="tw"><table class="t"><thead><tr><th>Date</th><th>Type</th><th>Lead number</th><th>Counts as</th><th>File</th><th></th></tr></thead><tbody>';
+    if (!list.length) h += '<tr><td colspan="6" class="muted">Nothing uploaded yet.</td></tr>';
+    list.forEach(function (e) {
+      var gone = P.removed && P.removed.indexOf(e.k) >= 0;
+      h += '<tr' + (gone ? ' class="dim"' : '') + ' data-key="' + esc(e.k) + '"><td>' + esc(C.fmtDay(e.d, true) + ' ' + e.d.slice(0, 4)) + '</td><td>' + TYPE_LABEL[e.t] + '</td><td class="mono">' + esc(e.lead) + '</td><td>' + mapCell(e) + '</td><td class="muted small">' + esc(e.file || '') + '</td><td class="n">' +
+        (gone ? '<span class="small muted">will be removed</span>' : '<button class="btn btn-sm btn-quiet" data-act="salesRemove">Remove</button>') + '</td></tr>';
+    });
+    h += '</tbody></table></div></section>';
+    $('#view').innerHTML = h;
+  }
+  function salesPublish() {
+    var P = S.pending;
+    readGhForm();
+    S.salesPubMsg = { text: 'Publishing…' }; render();
+    pushData(function (remote) {
+      var base = remote || clone(S.data);
+      C.mergeSales(base, P.events, P.removed, P.file);
+      return base;
+    }).then(function (out) {
+      S.data = out; S.published = clone(out);
+      var n = P.events.length, r = P.removed.length;
+      S.pending = { events: [], removed: [], file: '', issues: [] };
+      S.salesPubMsg = { text: 'Published ' + (n ? n + ' row(s)' : '') + (n && r ? ' and ' : '') + (r ? 'removed ' + r + ' row(s)' : '') + ' at ' + stamp(out.updatedAt) + '. The dashboard updates in about a minute.' };
+      setUpdated(); render();
+    }).catch(function (e) { S.salesPubMsg = { err: true, text: e.message || String(e) }; render(); });
   }
 
   /* ---------------- admin: visits & EOI ---------------- */
@@ -839,7 +962,7 @@
     var planned = {}, crmVis = 0;
     F.leads.forEach(function (r) { if (/site visit/i.test(r.st)) planned[r.ch] = (planned[r.ch] || 0) + r.n; if (r.vis) crmVis += r.n; });
     var plannedTxt = Object.keys(planned).map(function (c) { return CH[c].short + ' ' + planned[c]; }).join(', ');
-    var h = '<div class="intro"><h2>Site visits, EOI and bookings</h2><p>These numbers do not come from the ads reports, so enter them here by date and channel. One line per date and channel: entering the same date and channel again updates that line.' +
+    var h = '<div class="intro"><h2>Manual adjustments</h2><p>Site visits, VCM, EOI and bookings now come from the sales team\'s upload (Sales upload tab). Use this page only for corrections the sales sheet does not cover; numbers here are added on top of it.' +
       (plannedTxt ? ' The CRM currently shows leads in "Site Visit Planned": ' + esc(plannedTxt) + '.' : '') + (crmVis ? ' ' + crmVis + ' leads are marked Visited in the CRM.' : '') + '</p></div>';
     h += '<section class="panel"><header class="ph"><h2>Add or update</h2></header><form class="form pad entry" id="entryForm">' +
       '<label><span>Date</span><input type="date" name="d" value="' + t + '" required></label>' +
@@ -906,8 +1029,9 @@
     renderShell();
     var t = S.tab;
     var hasData = S.data && (S.data.spend.length || S.data.leads.length);
-    if (['uploads', 'visits', 'targets'].indexOf(t) >= 0 && S.role === 'admin') {
-      if (t === 'uploads') viewUploads(); else if (t === 'visits') viewVisits(); else viewTargets();
+    if (!tabAllowed(t)) { t = S.tab = S.role === 'sales' ? 'sales' : 'overall'; }
+    if (['sales', 'uploads', 'visits', 'targets'].indexOf(t) >= 0) {
+      if (t === 'sales') viewSales(); else if (t === 'uploads') viewUploads(); else if (t === 'visits') viewVisits(); else viewTargets();
       return;
     }
     if (!hasData) { $('#view').innerHTML = emptyState(); return; }
@@ -948,6 +1072,17 @@
         download(S._export.name, '﻿' + lines.join('\n'), 'text/csv');
       } else if (act === 'pick') pickFile(a.getAttribute('data-kind'));
       else if (act === 'publish') publish();
+      else if (act === 'salesPublish') salesPublish();
+      else if (act === 'salesCancel') { S.pending = { events: [], removed: [], file: '', issues: [] }; S.salesPubMsg = null; render(); }
+      else if (act === 'salesApply') {
+        C.mergeSales(S.data, S.pending.events, S.pending.removed, S.pending.file);
+        S.pending = { events: [], removed: [], file: '', issues: [] };
+        saveDraft(); toast('Added. Publish to make it live.'); render();
+      } else if (act === 'salesRemove') {
+        var key = a.closest('tr').getAttribute('data-key');
+        if (S.role === 'admin') { C.mergeSales(S.data, [], [key], ''); saveDraft(); render(); }
+        else { if (S.pending.removed.indexOf(key) < 0) S.pending.removed.push(key); render(); }
+      }
       else if (act === 'goPublish') { S.tab = 'uploads'; render(); var b = $('[data-act="publish"]'); if (b) b.scrollIntoView({ block: 'center' }); }
       else if (act === 'download') { var out = clone(S.data); out.updatedAt = new Date().toISOString(); download('data.json', JSON.stringify(out)); }
       else if (act === 'discard') {
@@ -1022,7 +1157,7 @@
     }
     bind();
     var role = store.get('bs.role', true);
-    if (role === 'admin' || role === 'client') start(role); else showLogin('');
+    if (role === 'admin' || role === 'client' || role === 'sales') start(role); else showLogin('');
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();
   window.__bs = { S: S, sha256: sha256, render: render };

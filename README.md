@@ -15,6 +15,7 @@ A static site for GitHub Pages. It has no server and nothing to build.
 |---|---|---|---|
 | PropertyPistol team | `TeamPistol` | `Pistol@123` | Every report tab, plus Data & publish, Visits & EOI, Targets & settings |
 | Ratnaakar team | `TeamRatnaakar` | `Ratnaakar@123` | Overall, Daily, Weekly, Monthly, Campaigns (view only) |
+| PropertyPistol sales team | `PistolSales` | `Sales@123` | Report tabs plus **Sales upload** (visits, VCM, EOI, bookings) |
 
 Usernames are not case-sensitive. Passwords are.
 
@@ -25,10 +26,20 @@ Usernames are not case-sensitive. Passwords are.
    - Meta Ads Manager: report **Ratnaakar Daily Report** → Export → .xlsx (or .csv)
    - CRM: the lead export for the project (CSV)
 2. Sign in as `TeamPistol` → **Data & publish** → drop each file in its box. Each box confirms the dates and the spend it read. A file dropped in the wrong box is rejected with a reason.
-3. **Visits & EOI**: add site visits, EOI and bookings by date and channel.
+3. Visits, VCM, EOI and bookings come from the sales team's upload (below). Use **Manual adjustments** only for corrections.
 4. Check the Overall tab, then click **Publish**.
 
 Re-uploading replaces only the dates the new file covers, so uploading a 7-day report every day is fine.
+
+### Sales team routine
+
+1. Sign in as `PistolSales` → **Sales upload** → choose the Ratnaakar sales sheet (.xlsx with *Visits* and *EOI* tabs; a *Booking* tab works too).
+2. Check the preview: every row shows the platform it counts under. Rows are matched by **Lead Number** to the latest CRM dump (falls back to the sheet's Source column if the lead is not in the dump yet). Telecalling, newspaper, WhatsApp blast and other non-performance sources are shown as "Not counted".
+3. Click **Publish to dashboard**. The first time on a computer, paste the GitHub token and tick Remember.
+
+Dates that Excel saved with day and month swapped (4/12 read as 12 April) are corrected automatically and marked "fixed". Uploading the same sheet again does not double count: a lead counts once per type (site visit, VCM, EOI, booking) per date. Wrong rows can be removed from the "Uploaded so far" list.
+
+Publishing from either login reads the live file first and merges, so a sales upload and a PropertyPistol data upload never overwrite each other.
 
 ### Publishing
 
@@ -47,13 +58,13 @@ Until you publish, your uploads and entries are saved only in the browser you us
 - **Test leads** are dropped: status "Test Lead", or "test" in the customer name or dead-reason comment.
 - **Leads** count by CRM *Created At Date*. **QL** = Lead Qualifying Status "Q". **TBD** = to be decided. QL reflects each lead's status at the time of the latest CRM upload.
 - **Spend** comes from the Google Ads *Cost* column and the Meta *Amount spent (INR)* column.
-- **Site visits, EOI, bookings** come from what is entered in *Visits & EOI*.
+- **Site visits, VCM, EOI, bookings** come from the sales upload, by D.O.V. date, plus any manual adjustments. Visit Status "Vcm" counts as VCM, anything else on the Visits tab as a site visit. CPSV uses site visits only.
 - **Target vs achieved** compares everything achieved inside the plan period (set in *Targets & settings*, default 26 Nov to 25 Dec 2026) with the media plan: ₹13,00,000 · 983 leads · 386 QL · 152 site visits.
 - Google campaigns are matched to CRM leads by campaign name. Meta leads come into the CRM without a campaign tag, so Meta campaigns show spend only.
 
 ## Privacy
 
-`data/data.json` holds only daily counts: spend, number of leads by source, status and campaign. It holds no customer names, phone numbers or comments. In a public repository, though, anyone who finds the file can read it. The login hides the page; it does not lock the file. If that matters, use a private repository (GitHub Pages on a private repo needs a paid GitHub plan).
+`data/data.json` holds daily counts (spend, number of leads by source, status and campaign) and CRM lead numbers with their source, used to map the sales sheet. It holds no customer names, phone numbers, sales remarks or comments. In a public repository, though, anyone who finds the file can read it. The login hides the page; it does not lock the file. If that matters, use a private repository (GitHub Pages on a private repo needs a paid GitHub plan).
 
 ## Files
 

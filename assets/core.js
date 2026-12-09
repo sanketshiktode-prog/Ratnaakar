@@ -26,6 +26,9 @@
       spend: [],
       leads: [],
       manual: [],
+      leadIndex: {},
+      sales: [],
+      salesRemoved: [],
       plan: {
         start: '2026-11-26',
         end: '2026-12-25',
@@ -294,7 +297,7 @@
     };
     if (C.created < 0) throw new Error('The CRM file has no "Created At Date" column.');
     var kw = norm(settings.projectKeyword || '');
-    var seen = {}, agg = {}, n = 0, dropped = { otherProject: 0, noDate: 0, duplicate: 0 }, sources = {};
+    var seen = {}, agg = {}, index = {}, n = 0, dropped = { otherProject: 0, noDate: 0, duplicate: 0 }, sources = {};
     var get = function (r, i) { return i >= 0 && r[i] != null ? String(r[i]).trim() : ''; };
     for (var i = h.headerRow + 1; i < rows.length; i++) {
       var r = rows[i];
@@ -321,6 +324,7 @@
       var flags = (isTest ? 1 : 0) | (isBroker ? 2 : 0);
       var vis = get(r, C.vis).toLowerCase() === 'yes' ? 1 : 0;
       var dr = get(r, C.dr);
+      index[id] = [d, src, fb, ck, flags];
       var k = [d, src, fb, ck, status, q, dr, flags, vis].join('\u0001');
       agg[k] = (agg[k] || 0) + 1;
       sources[src] = (sources[src] || 0) + 1;
@@ -335,7 +339,7 @@
       if (!to || p[0] > to) to = p[0];
     });
     out.sort(function (a, b) { return a.d < b.d ? -1 : a.d > b.d ? 1 : 0; });
-    return { rows: out, from: from, to: to, total: n, dropped: dropped, sources: sources };
+    return { rows: out, from: from, to: to, total: n, dropped: dropped, sources: sources, index: index };
   }
 
   /* ---------- merging ---------- */
@@ -352,8 +356,104 @@
   }
   function mergeLeads(data, parsed, fileName) {
     data.leads = data.leads.filter(function (r) { return r.d < parsed.from || r.d > parsed.to; }).concat(parsed.rows);
+    data.leadIndex = data.leadIndex || {};
+    Object.keys(parsed.index || {}).forEach(function (k) { data.leadIndex[k] = parsed.index[k]; });
     data.leads.sort(function (a, b) { return a.d < b.d ? -1 : a.d > b.d ? 1 : 0; });
     data.sources.crm = { file: fileName, rows: parsed.total, from: parsed.from, to: parsed.to, at: new Date().toISOString() };
+  }
+
+  /* ---------- sales team visits / EOI / booking file ---------- */
+  // All sheets of a workbook (or the single table of a CSV) as [{ name, rows }].
+  function readSheets(buf, name, xlsxLib) {
+    var t = readTable(buf, name, xlsxLib);
+    if (!t.wb) return [{ name: name || 'Sheet1', rows: t.rows }];
+    return t.wb.SheetNames.map(function (s) {
+      return { name: s, rows: xlsxLib.utils.sheet_to_json(t.wb.Sheets[s], { header: 1, raw: true, defval: '' }) };
+    });
+  }
+  function swapDM(isoStr) { return iso(+isoStr.slice(0, 4), +isoStr.slice(8, 10), +isoStr.slice(5, 7)); }
+  // Excel often stores 04/12/2026 (4 Dec) as 12 April. If a date falls outside the campaign window
+  // and its day/month swap falls inside, use the swap.
+  function fixDate(d, win) {
+    if (!d || !win) return { d: d, fixed: false };
+    var inWin = function (x) { return x && x >= win.from && x <= win.to; };
+    if (inWin(d)) return { d: d, fixed: false };
+    var s = +d.slice(8, 10) <= 12 ? swapDM(d) : null;
+    if (inWin(s)) return { d: s, fixed: true, was: d };
+    return { d: d, fixed: false, outside: true };
+  }
+  var SALES_DATE_COLS = ['d.o.v.', 'd.o.v', 'dov', 'date of visit', 'visit date', 'eoi date', 'date of eoi', 'booking date', 'date of booking', 'date'];
+  function parseSales(sheets, win) {
+    var events = [], issues = [], counts = { sv: 0, vcm: 0, eoi: 0, bk: 0 }, used = [];
+    sheets.forEach(function (sh) {
+      var h = findHeader(sh.rows, function (h) {
+        var l = idx(h, ['lead number', 'lead no', 'lead no.', 'lead id']);
+        var d = idx(h, SALES_DATE_COLS);
+        return (l >= 0 && d >= 0) ? { lead: l, date: d, src: idx(h, ['source']), vs: idx(h, ['visit status']), heads: h } : null;
+      });
+      if (!h) return;
+      var nm = String(sh.name).toLowerCase();
+      var kind = /book/.test(nm) ? 'bk' : /eoi/.test(nm) ? 'eoi' : (/visit/.test(nm) || h.vs >= 0) ? 'visit' : null;
+      if (!kind) { issues.push('Skipped sheet "' + sh.name + '": could not tell if it holds visits, EOI or bookings.'); return; }
+      used.push(sh.name);
+      for (var i = h.headerRow + 1; i < sh.rows.length; i++) {
+        var r = sh.rows[i];
+        if (!r) continue;
+        var lead = String(r[h.lead] == null ? '' : r[h.lead]).trim().toUpperCase();
+        if (!lead) continue;
+        var raw = parseDate(r[h.date]);
+        if (!raw) { issues.push(sh.name + ' row ' + (i + 1) + ' (' + lead + '): no readable date, skipped.'); continue; }
+        var fd = fixDate(raw, win);
+        var t = kind;
+        if (kind === 'visit') {
+          var vs = norm(h.vs >= 0 ? r[h.vs] : '');
+          t = /vcm|video|virtual/.test(vs) ? 'vcm' : 'sv';
+        }
+        var src = h.src >= 0 ? String(r[h.src] == null ? '' : r[h.src]).trim() : '';
+        var ev = { k: lead + '|' + t + '|' + fd.d, lead: lead, d: fd.d, t: t, src: src };
+        if (fd.fixed) ev.was = fd.was;
+        if (fd.outside) issues.push(sh.name + ' row ' + (i + 1) + ' (' + lead + '): date ' + fd.d + ' is outside the campaign dates. Kept as is; check it.');
+        events.push(ev);
+      }
+    });
+    if (!used.length) throw new Error('No sheet with "Lead Number" and "D.O.V." columns was found. Use the Ratnaakar sales format (Visits / EOI sheets).');
+    var seen = {}, out = [];
+    events.forEach(function (e) { if (!seen[e.k]) { seen[e.k] = 1; out.push(e); counts[e.t]++; } });
+    return { events: out, issues: issues, counts: counts, sheets: used };
+  }
+  function mergeSales(data, events, removed, fileName) {
+    data.sales = data.sales || []; data.salesRemoved = data.salesRemoved || [];
+    var byK = {};
+    data.sales.forEach(function (e) { byK[e.k] = e; });
+    var now = new Date().toISOString();
+    (events || []).forEach(function (e) {
+      var x = Object.assign({}, e, { file: fileName || e.file || '', at: e.at || now });
+      byK[e.k] = x;
+      data.salesRemoved = data.salesRemoved.filter(function (k) { return k !== e.k; });
+    });
+    (removed || []).forEach(function (k) { delete byK[k]; if (data.salesRemoved.indexOf(k) < 0) data.salesRemoved.push(k); });
+    data.sales = Object.keys(byK).map(function (k) { return byK[k]; }).sort(function (a, b) { return a.d < b.d ? -1 : a.d > b.d ? 1 : 0; });
+    if (events && events.length) data.sources.sales = { file: fileName, rows: events.length, at: now };
+  }
+  // Union of sales events from two copies of the data (used when publishing over a newer remote file).
+  function unionSales(local, remote) {
+    var gone = {};
+    (local.salesRemoved || []).concat(remote.salesRemoved || []).forEach(function (k) { gone[k] = 1; });
+    var byK = {};
+    (remote.sales || []).concat(local.sales || []).forEach(function (e) { if (!gone[e.k]) byK[e.k] = e; });
+    local.sales = Object.keys(byK).map(function (k) { return byK[k]; }).sort(function (a, b) { return a.d < b.d ? -1 : a.d > b.d ? 1 : 0; });
+    local.salesRemoved = Object.keys(gone);
+    if (remote.sources && remote.sources.sales && (!local.sources.sales || remote.sources.sales.at > local.sources.sales.at)) local.sources.sales = remote.sources.sales;
+    return local;
+  }
+  // Where a sales event lands: CRM lead index first, the sheet's own Source as fallback.
+  function salesChannel(data, e) {
+    var s = data.settings, ix = (data.leadIndex || {})[e.lead];
+    if (ix) {
+      if (s.excludeTest && (ix[4] & 1)) return { ch: 'other', c: '', via: 'test' };
+      return { ch: leadChannel({ src: ix[1], fb: ix[2] }, s), c: ix[3] || '', via: 'crm', src: ix[1] };
+    }
+    return { ch: leadChannel({ src: e.src || '', fb: 0 }, s), c: '', via: 'sheet', src: e.src };
   }
 
   /* ---------- metrics ---------- */
@@ -362,7 +462,7 @@
     var m = settings.mapping[String(row.src).toLowerCase()];
     return m || 'other';
   }
-  function emptyM() { return { spend: 0, leads: 0, ql: 0, uq: 0, tbd: 0, sv: 0, eoi: 0, bk: 0, other: 0, crmVis: 0 }; }
+  function emptyM() { return { spend: 0, leads: 0, ql: 0, uq: 0, tbd: 0, sv: 0, vcm: 0, eoi: 0, bk: 0, other: 0, crmVis: 0 }; }
   function derive(m) {
     var hasSpend = m.spend > 0;
     m.cpl = m.leads && hasSpend ? m.spend / m.leads : null;
@@ -394,6 +494,14 @@
     (data.manual || []).forEach(function (r) {
       if (inR(r.d) && CH[r.ch] && r.ch !== 'other' && chOk(r.ch)) manual.push(r);
     });
+    (data.sales || []).forEach(function (e) {
+      if (!inR(e.d)) return;
+      var m = salesChannel(data, e);
+      if (m.ch === 'other' || !chOk(m.ch)) return;
+      var row = { d: e.d, ch: m.ch, c: m.c, sv: 0, vcm: 0, eoi: 0, bk: 0, fromSales: true };
+      row[e.t] = 1;
+      manual.push(row);
+    });
     return { spend: spend, leads: leads, manual: manual, paidOnly: false, ch: f.ch || 'all' };
   }
 
@@ -414,7 +522,7 @@
     F.manual.forEach(function (r) {
       var k = keyFn(r, 'manual'); if (k == null) return;
       var m = get(k);
-      m.sv += +r.sv || 0; m.eoi += +r.eoi || 0; m.bk += +r.bk || 0;
+      m.sv += +r.sv || 0; m.vcm += +r.vcm || 0; m.eoi += +r.eoi || 0; m.bk += +r.bk || 0;
     });
     Object.keys(out).forEach(function (k) { derive(out[k]); });
     return out;
@@ -452,7 +560,7 @@
   function dataSpan(data) {
     var from = null, to = null;
     data.spend.concat(data.leads).forEach(function (r) { if (!from || r.d < from) from = r.d; if (!to || r.d > to) to = r.d; });
-    (data.manual || []).forEach(function (r) { if (!from || r.d < from) from = r.d; if (!to || r.d > to) to = r.d; });
+    (data.manual || []).concat(data.sales || []).forEach(function (r) { if (!from || r.d < from) from = r.d; if (!to || r.d > to) to = r.d; });
     return { from: from, to: to };
   }
 
@@ -477,6 +585,7 @@
     fmtDay: fmtDay, fmtDayY: fmtDayY, fmtMonth: fmtMonth, fmtWeek: fmtWeek,
     readTable: readTable, parseDelimited: parseDelimited, decodeBytes: decodeBytes,
     parseSpend: parseSpendAnySheet, parseCRM: parseCRM, mergeSpend: mergeSpend, mergeLeads: mergeLeads,
+    readSheets: readSheets, parseSales: parseSales, mergeSales: mergeSales, unionSales: unionSales, salesChannel: salesChannel, fixDate: fixDate,
     campaignKey: campaignKey, leadChannel: leadChannel, facts: facts, group: group, total: total,
     periodKey: periodKey, periodsBetween: periodsBetween, periodBounds: periodBounds, periodLabel: periodLabel,
     dataSpan: dataSpan, planTotals: planTotals, emptyM: emptyM, derive: derive
