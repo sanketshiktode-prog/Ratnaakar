@@ -178,6 +178,7 @@
     { id: 'weekly', label: 'Weekly' },
     { id: 'monthly', label: 'Monthly' },
     { id: 'campaigns', label: 'Campaigns' },
+    { id: 'creatives', label: 'Creatives' },
     { id: 'sales', label: 'Sales upload', admin: true, roles: ['admin', 'sales'] },
     { id: 'uploads', label: 'Data & publish', admin: true, roles: ['admin'] },
     { id: 'visits', label: 'Manual adjustments', admin: true, roles: ['admin'] },
@@ -803,7 +804,12 @@
     readGhForm();
     S.publishMsg = { text: 'Publishing…' }; render();
     // Keep visits/EOI that the sales team published after this browser's draft began.
-    pushData(function (remote) { var out = clone(S.data); return remote ? C.unionSales(out, remote) : out; })
+    pushData(function (remote) {
+      var out = clone(S.data);
+      if (!remote) return out;
+      out.creatives = Object.assign({}, remote.creatives || {}, out.creatives || {});
+      return C.unionSales(out, remote);
+    })
       .then(function (out) {
         S.data = out; S.published = clone(out);
         store.del('bs.draft');
@@ -864,7 +870,7 @@
           var sp = C.parseSpend(table, kind);
           C.mergeSpend(S.data, sp, kind, file.name);
           var perDay = sp.total / (C.dayDiff(sp.from, sp.to) + 1);
-          S.uploadMsg[kind] = { text: 'Read ' + sp.rows.length + ' campaign-days, ' + C.fmtDay(sp.from) + ' to ' + C.fmtDayY(sp.to) + ', ' + inr(sp.total) + ' (money read from "' + sp.mapping.cost + '").' + (perDay > 500000 ? ' Check this: that is over ₹5 L a day.' : '') };
+          S.uploadMsg[kind] = { text: 'Read ' + sp.rows.length + ' rows' + (sp.adCount ? ' across ' + sp.adCount + ' ads' : ', no Ad ID column (Creatives tab will not get this spend)') + ', ' + C.fmtDay(sp.from) + ' to ' + C.fmtDayY(sp.to) + ', ' + inr(sp.total) + ' (money read from "' + sp.mapping.cost + '").' + (perDay > 500000 ? ' Check this: that is over ₹5 L a day.' : '') };
         }
         S.data.updatedAt = new Date().toISOString();
         var span = C.dataSpan(S.data);
@@ -876,6 +882,154 @@
       }).then(function () { setUpdated(); render(); });
     };
     reader.readAsArrayBuffer(file);
+  }
+
+  /* ---------------- creatives (ad level) ---------------- */
+  S.imgCache = {};
+  function adLabel(ad) {
+    var cr = (S.data.creatives || {})[ad] || {}, meta = (S.data.ads || {})[ad] || {};
+    return cr.name || meta.name || meta.crmName || '';
+  }
+  function adImg(ad) {
+    if (S.imgCache[ad]) return S.imgCache[ad];
+    var cr = (S.data.creatives || {})[ad];
+    return cr && cr.img ? cr.img + '?v=' + encodeURIComponent(cr.v || '') : '';
+  }
+  function viewCreatives() {
+    var r = range(), chF = S.filter.ch;
+    var F = C.facts(S.data, { from: r.from, to: r.to, ch: chF });
+    var showSearch = chF === 'gsearch';
+    var keep = function (ch) { return showSearch ? ch === 'gsearch' : ch !== 'gsearch'; };
+    var by = C.group(F, function (x, kind) {
+      if (!keep(x.ch)) return null;
+      if (kind === 'manual' && !x.fromSales) return null;
+      return x.ad ? 'ad|' + x.ad : 'na|' + x.ch + '|' + (x.c || '');
+    });
+    var ads = [], loose = [];
+    Object.keys(by).forEach(function (k) {
+      var p = k.split('|'), m = by[k];
+      if (p[0] === 'ad') {
+        var meta = S.data.ads[p[1]] || {};
+        var ch = meta.ch || (p[1].length > 14 ? 'meta' : 'gdg');
+        ads.push({ ad: p[1], ch: ch, c: meta.c || '', m: m });
+      } else loose.push({ ch: p[1], c: p[2], m: m });
+    });
+    ads = ads.filter(function (x) { return x.m.spend || x.m.leads; });
+    ads.sort(function (x, y) { return (y.m.spend - x.m.spend) || (y.m.leads - x.m.leads); });
+    var best = null;
+    ads.forEach(function (x) { if (x.m.ql >= 3 && x.m.cpql != null && (!best || x.m.cpql < best.m.cpql)) best = x; });
+    var isAdmin = S.role === 'admin';
+    var h = filterBar();
+    h += '<div class="intro slim"><p>' + (showSearch ? 'Search ads. CRM leads carry no Google ad ID, so Search leads stay at campaign level and ads show spend only.' :
+      'Demand Gen and Meta creatives, measured by Ad ID. Meta leads are matched by the ad ID the CRM stores with each lead. Demand Gen leads are matched through their campaign when the campaign ran one ad. Choose Google Search in the channel filter for Search ads.') +
+      (isAdmin ? ' Add or replace a creative image on any card; it goes live for everyone straight away.' : '') + '</p></div>';
+    if (!ads.length) { $('#view').innerHTML = h + '<div class="empty"><h2>No ad-level data in this range</h2><p>Upload Google and Meta reports that include the Ad ID column.</p></div>'; return; }
+    h += '<div class="cr-grid">';
+    ads.forEach(function (x) {
+      var img = adImg(x.ad), name = adLabel(x.ad), camp = x.c ? campLabel(x.c).short : '';
+      var tags = '';
+      if (best && best.ad === x.ad) tags += '<span class="tag tag-good">Lowest CPQL</span>';
+      if (x.m.spend > 0 && !x.m.leads) tags += '<span class="tag">No leads yet</span>';
+      h += '<article class="cr">' +
+        '<button class="cr-img' + (img ? '' : ' none') + '" data-act="zoom" data-ad="' + x.ad + '"' + (img ? '' : ' disabled') + '>' +
+        (img ? '<img src="' + esc(img) + '" alt="Creative for ad ' + x.ad + '" loading="lazy">' : '<span>No image yet</span>') + '</button>' +
+        '<div class="cr-body"><div class="cr-top">' + chDot(x.ch) + esc(CH[x.ch].short) + (camp ? ' <span class="muted">· ' + esc(camp) + '</span>' : '') + '</div>' +
+        (isAdmin ? '<input class="cr-name-in" data-adname="' + x.ad + '" value="' + esc(name) + '" placeholder="Name this creative">' : '<div class="cr-name">' + esc(name || 'Unnamed creative') + '</div>') +
+        '<div class="mono small muted">' + x.ad + '</div>' + (tags ? '<div class="cr-tags">' + tags + '</div>' : '') +
+        '<dl class="cr-m"><div><dt>Spend</dt><dd>' + inr(x.m.spend) + '</dd></div><div><dt>Leads</dt><dd>' + num(x.m.leads) + '</dd></div><div><dt>QL</dt><dd>' + num(x.m.ql) + '</dd></div>' +
+        '<div><dt>CPL</dt><dd>' + inr(x.m.cpl) + '</dd></div><div><dt>CPQL</dt><dd>' + inr(x.m.cpql) + '</dd></div><div><dt>Site visits</dt><dd>' + num(x.m.sv) + '</dd></div></dl>' +
+        (isAdmin ? '<button class="btn btn-sm" data-act="adImg" data-ad="' + x.ad + '">' + (img ? 'Replace image' : 'Add image') + '</button>' : '') +
+        '</div></article>';
+    });
+    h += '</div>';
+    // table
+    h += '<section class="panel"><header class="ph"><h2>Ad-level table</h2><span class="ph-note">Rows without an ad are leads the CRM could not tie to one creative</span><button class="btn btn-sm push" data-act="exportAds">Download CSV</button></header><div class="tw"><table class="t"><thead><tr><th></th><th>Creative</th><th>Ad ID</th><th>Channel</th><th>Campaign</th><th class="n">Spend</th><th class="n">Leads</th><th class="n">QL</th><th class="n">QL %</th><th class="n">CPL</th><th class="n">CPQL</th><th class="n">Site visits</th><th class="n">VCM</th><th class="n">EOI</th></tr></thead><tbody>';
+    var exp = [];
+    var rowHtml = function (img, name, ad, ch, c, m, dim) {
+      exp.push([name, ad, CH[ch].label, c ? campLabel(c).short : '', Math.round(m.spend), m.leads, m.ql, m.qlp == null ? '' : (m.qlp * 100).toFixed(1), m.cpl == null ? '' : Math.round(m.cpl), m.cpql == null ? '' : Math.round(m.cpql), m.sv, m.vcm, m.eoi]);
+      return '<tr' + (dim ? ' class="dim"' : '') + '><td class="thumb-td">' + (img ? '<button class="thumb" data-act="zoom" data-ad="' + ad + '"><img src="' + esc(img) + '" alt="" loading="lazy"></button>' : '') + '</td><td>' + esc(name) + '</td><td class="mono small">' + esc(ad) + '</td><td>' + chDot(ch) + esc(CH[ch].short) + '</td><td class="mono small">' + esc(c ? campLabel(c).short : '') + '</td>' +
+        '<td class="n">' + (m.spend ? inr(m.spend) : '–') + '</td><td class="n strong">' + num(m.leads) + '</td><td class="n">' + num(m.ql) + '</td><td class="n">' + pct(m.qlp) + '</td><td class="n">' + inr(m.cpl) + '</td><td class="n">' + inr(m.cpql) + '</td><td class="n">' + num(m.sv) + '</td><td class="n">' + num(m.vcm) + '</td><td class="n">' + num(m.eoi) + '</td></tr>';
+    };
+    ads.forEach(function (x) { h += rowHtml(adImg(x.ad), adLabel(x.ad) || 'Unnamed creative', x.ad, x.ch, x.c, x.m); });
+    loose.filter(function (x) { return x.m.leads || x.m.spend || x.m.sv; }).sort(function (p, q) { return q.m.leads - p.m.leads; }).forEach(function (x) {
+      h += rowHtml('', x.m.spend ? 'Spend from a report without the Ad ID column' : 'Ad not identified', '', x.ch, x.c, x.m, true);
+    });
+    var T = C.derive(C.emptyM());
+    Object.keys(by).forEach(function (k) { var m = by[k]; ['spend', 'leads', 'ql', 'sv', 'vcm', 'eoi'].forEach(function (f) { T[f] += m[f]; }); });
+    C.derive(T);
+    h += '</tbody><tfoot><tr><td></td><td colspan="4">Total</td><td class="n">' + inr(T.spend) + '</td><td class="n">' + num(T.leads) + '</td><td class="n">' + num(T.ql) + '</td><td class="n">' + pct(T.qlp) + '</td><td class="n">' + inr(T.cpl) + '</td><td class="n">' + inr(T.cpql) + '</td><td class="n">' + num(T.sv) + '</td><td class="n">' + num(T.vcm) + '</td><td class="n">' + num(T.eoi) + '</td></tr></tfoot></table></div></section>';
+    $('#view').innerHTML = h;
+    S._exportAds = { head: ['Creative', 'Ad ID', 'Channel', 'Campaign', 'Spend', 'Leads', 'QL', 'QL %', 'CPL', 'CPQL', 'Site visits', 'VCM', 'EOI'], rows: exp };
+  }
+  function zoom(ad) {
+    var img = adImg(ad); if (!img) return;
+    var lb = $('#lightbox');
+    lb.innerHTML = '<figure><img src="' + esc(img) + '" alt=""><figcaption><strong>' + esc(adLabel(ad) || 'Creative') + '</strong> <span class="mono">' + esc(ad) + '</span></figcaption></figure>';
+    lb.hidden = false;
+  }
+  function resizeImage(file) {
+    return new Promise(function (res, rej) {
+      var fr = new FileReader();
+      fr.onerror = function () { rej(new Error('Could not read the image.')); };
+      fr.onload = function () {
+        var im = new Image();
+        im.onerror = function () { rej(new Error('That file is not an image the browser can open (use JPG or PNG).')); };
+        im.onload = function () {
+          var max = 1080, w = im.naturalWidth, h = im.naturalHeight, k = Math.min(1, max / Math.max(w, h));
+          var cv = document.createElement('canvas'); cv.width = Math.round(w * k); cv.height = Math.round(h * k);
+          var cx = cv.getContext('2d'); cx.fillStyle = '#fff'; cx.fillRect(0, 0, cv.width, cv.height); cx.drawImage(im, 0, 0, cv.width, cv.height);
+          res(cv.toDataURL('image/jpeg', 0.85));
+        };
+        im.src = fr.result;
+      };
+      fr.readAsDataURL(file);
+    });
+  }
+  function ghHeaders(g) { return { Authorization: 'Bearer ' + g.token, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' }; }
+  function putFile(path, b64, message) {
+    var g = readGhForm();
+    if (!g.owner || !g.repo || !g.token) return Promise.reject(new Error('Add the GitHub token under Data & publish first.'));
+    var url = 'https://api.github.com/repos/' + encodeURIComponent(g.owner) + '/' + encodeURIComponent(g.repo) + '/contents/' + path;
+    return fetch(url + '?ref=' + encodeURIComponent(g.branch) + '&t=' + Date.now(), { headers: ghHeaders(g), cache: 'no-store' })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (cur) {
+        var body = { message: message, content: b64, branch: g.branch };
+        if (cur && cur.sha) body.sha = cur.sha;
+        return fetch(url, { method: 'PUT', headers: ghHeaders(g), body: JSON.stringify(body) });
+      })
+      .then(function (r) { if (!r.ok) throw new Error('Image upload failed (GitHub ' + r.status + '). Check the token.'); return r.json(); });
+  }
+  // Saves one creative entry straight to the live data.json (no draft), and mirrors it locally.
+  function saveCreative(ad, patch) {
+    var entry = Object.assign({}, (S.data.creatives || {})[ad] || {}, patch);
+    return pushData(function (remote) {
+      var base = remote || clone(S.published || S.data);
+      base.creatives = base.creatives || {};
+      base.creatives[ad] = Object.assign({}, base.creatives[ad] || {}, patch);
+      return base;
+    }).then(function (out) {
+      S.data.creatives = S.data.creatives || {}; S.data.creatives[ad] = entry;
+      if (S.published) { S.published.creatives = out.creatives; S.published.updatedAt = out.updatedAt; }
+      if (hasDraft()) saveDraft();
+      return out;
+    });
+  }
+  function pickImage(ad) {
+    var inp = document.createElement('input');
+    inp.type = 'file'; inp.accept = 'image/*'; inp.style.display = 'none';
+    inp.addEventListener('change', function () {
+      var f = inp.files && inp.files[0]; inp.remove();
+      if (!f) return;
+      toast('Uploading image…');
+      resizeImage(f).then(function (dataUrl) {
+        S.imgCache[ad] = dataUrl; render();
+        var path = 'creatives/' + ad + '.jpg';
+        return putFile(path, dataUrl.split(',')[1], 'Creative image for ad ' + ad)
+          .then(function () { return saveCreative(ad, { img: path, v: Date.now().toString(36) }); });
+      }).then(function () { toast('Image saved. Everyone sees it within about a minute.'); render(); })
+        .catch(function (e) { delete S.imgCache[ad]; toast(e.message || String(e)); render(); });
+    });
+    document.body.appendChild(inp); inp.click();
   }
 
   /* ---------------- sales team upload ---------------- */
@@ -1038,6 +1192,7 @@
     if (t === 'overall') viewOverall();
     else if (GRAN[t]) viewPeriod(t);
     else if (t === 'campaigns') viewCampaigns();
+    else if (t === 'creatives') viewCreatives();
     else { S.tab = 'overall'; viewOverall(); }
   }
 
@@ -1052,7 +1207,9 @@
   function bind() {
     $('#loginForm').addEventListener('submit', onLogin);
     $('#logout').addEventListener('click', logout);
+    document.addEventListener('keydown', function (e) { if (e.key === 'Escape') $('#lightbox').hidden = true; });
     document.addEventListener('click', function (e) {
+      if (e.target.closest('#lightbox')) { $('#lightbox').hidden = true; return; }
       var tb = e.target.closest('[data-tab]');
       if (tb) { e.preventDefault(); S.tab = tb.getAttribute('data-tab'); render(); window.scrollTo(0, 0); return; }
       var pr = e.target.closest('[data-preset]');
@@ -1072,6 +1229,12 @@
         download(S._export.name, '﻿' + lines.join('\n'), 'text/csv');
       } else if (act === 'pick') pickFile(a.getAttribute('data-kind'));
       else if (act === 'publish') publish();
+      else if (act === 'zoom') zoom(a.getAttribute('data-ad'));
+      else if (act === 'adImg') pickImage(a.getAttribute('data-ad'));
+      else if (act === 'exportAds' && S._exportAds) {
+        var ln = [S._exportAds.head].concat(S._exportAds.rows).map(function (r) { return r.map(function (v) { v = String(v == null ? '' : v); return /[",\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; }).join(','); });
+        download('bird-song-creatives.csv', '\uFEFF' + ln.join('\n'), 'text/csv');
+      }
       else if (act === 'salesPublish') salesPublish();
       else if (act === 'salesCancel') { S.pending = { events: [], removed: [], file: '', issues: [] }; S.salesPubMsg = null; render(); }
       else if (act === 'salesApply') {
@@ -1114,6 +1277,11 @@
         if (t.value) S.data.plan[key] = t.value;
         if (S.data.plan.end < S.data.plan.start) { var y = S.data.plan.start; S.data.plan.start = S.data.plan.end; S.data.plan.end = y; }
         saveDraft(); render(); return;
+      }
+      if (t.matches('[data-adname]')) {
+        var adk = t.getAttribute('data-adname'), nm = t.value.trim();
+        saveCreative(adk, { name: nm }).then(function () { toast('Name saved.'); }, function (e) { toast(e.message || String(e)); });
+        return;
       }
       if (t.matches('[data-map]')) { S.data.settings.mapping[t.getAttribute('data-map')] = t.value; saveDraft(); toast('Mapping saved.'); render(); return; }
       if (t.matches('[data-setting]')) {

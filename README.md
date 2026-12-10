@@ -31,6 +31,15 @@ Usernames are not case-sensitive. Passwords are.
 
 Re-uploading replaces only the dates the new file covers, so uploading a 7-day report every day is fine.
 
+### Creatives (ad-level report)
+
+The **Creatives** tab shows spend, leads, QL, CPL, CPQL, site visits and EOI per Ad ID for Demand Gen and Meta (pick Google Search in the channel filter for Search ads).
+
+- Both ads reports must include the **Ad ID** column: Google *Day, Campaign, Campaign type, Ad ID, Cost*; Meta *Campaign name, Day, Ad ID, Amount spent (INR)*.
+- Meta leads match to their ad through the CRM `ads_id` (or `utm_content`) field.
+- Demand Gen leads arrive with `ads_id = TBD`, so they match through their campaign when that campaign ran one ad. If a campaign runs several creatives, its leads stay on an "Ad not identified" line until the CRM receives the ad ID.
+- As `TeamPistol`, open Creatives and use **Add image** on a card to attach the creative (JPG or PNG; it is resized and saved to `creatives/<ad id>.jpg` in the repo), and type a name in the card's name box. Both go live straight away and need the GitHub token saved under Data & publish.
+
 ### Sales team routine
 
 1. Sign in as `PistolSales` → **Sales upload** → choose the Ratnaakar sales sheet (.xlsx with *Visits* and *EOI* tabs; a *Booking* tab works too).
