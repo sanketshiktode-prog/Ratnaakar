@@ -946,7 +946,7 @@
     var F = creativeFacts(), R = adRows(F), isAdmin = S.role === 'admin';
     var h = filterBar();
     h += '<div class="cr-bar"><div class="seg" role="group" aria-label="View"><button class="' + (S.crMode === 'creative' ? 'on' : '') + '" data-crmode="creative">By creative</button><button class="' + (S.crMode === 'ad' ? 'on' : '') + '" data-crmode="ad">By ad ID' + (isAdmin ? ' (assign)' : '') + '</button></div>' +
-      '<p class="small muted">' + (F.showSearch ? 'Search ads. CRM leads carry no Google ad ID, so Search leads stay at campaign level.' : 'Demand Gen and Meta. One creative can run as many ads across campaigns and platforms; its numbers add up all of them.') + '</p></div>';
+      '<p class="small muted">' + (F.showSearch ? 'Search ads. Leads are matched to their ad through the CRM ad group ID.' : 'Demand Gen and Meta. One creative can run as many ads across campaigns and platforms; its numbers add up all of them. Leads match to ads by CRM ad ID, else by ad group / ad set ID.') + '</p></div>';
     if (!R.ads.length) { $('#view').innerHTML = h + '<div class="empty"><h2>No ad-level data in this range</h2><p>Upload Google and Meta reports that include the Ad ID column.</p></div>'; return; }
     h += S.crMode === 'ad' ? adView(R, isAdmin) : creativeView(R, isAdmin);
     $('#view').innerHTML = h;

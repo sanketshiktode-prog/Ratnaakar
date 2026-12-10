@@ -44,9 +44,10 @@ Setting up (TeamPistol, needs the GitHub token saved under Data & publish; chang
 3. Rename, replace the image or delete from the creative's card.
 
 Data the tab needs:
-- Google report columns: *Day, Campaign, Campaign type, Ad ID, Cost* (add *Ad group* for the ad-set breakdown).
-- Meta report columns: *Campaign name, Day, Ad ID, Amount spent (INR)* (add *Ad set name* for the ad-set breakdown).
-- Meta leads map to their ad through the CRM `ads_id` (or `utm_content`). Demand Gen leads arrive with `ads_id = TBD`, so they map through their campaign when it ran one ad; a campaign with several ads keeps its leads on "Ad not identified" until the CRM receives the ad ID.
+- Google report columns: *Day, Campaign, Campaign type, Ad ID, Ad group ID, Cost*.
+- Meta report columns: *Campaign name, Day, Ad ID, Ad set ID, Amount spent (INR)*.
+- A lead is matched to its ad by the CRM ad ID (`ads_id`, or `utm_content` for Meta website leads); failing that by its ad group / ad set ID (`ads_group_id`, or `utm_term` for Meta) when that group or set ran one ad; failing that (Google only) by its campaign when the campaign ran one ad. Leads with none of these stay on "Ad not identified".
+- Ad set names come from the CRM `ads_set_name`; where the CRM has no name (Meta today), the ad set ID is shown.
 
 ### Sales team routine
 
