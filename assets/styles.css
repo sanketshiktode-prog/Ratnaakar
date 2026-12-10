@@ -278,3 +278,13 @@ input[type="checkbox"] { height: auto; width: 16px; height: 16px; accent-color: 
 .lightbox img { max-width: 100%; max-height: 80vh; display: block; margin: 0 auto; background: #fff; }
 .lightbox figcaption { color: #fff; font-size: 13px; margin-top: 10px; text-align: center; }
 .lightbox .mono { color: #cfcac0; }
+.cr-bar { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; margin: 0 0 16px; }
+.cr-bar p { margin: 0; }
+.cr-new, .cr-assign { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 12px 16px; }
+.cr-new input[name=name] { width: 280px; height: 30px; }
+.cr-assign select { height: 30px; min-width: 220px; }
+.cr.on { border-color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink); }
+.cr-none .cr-img.none { background: #f3f1ec; }
+.cr-actions { display: flex; flex-wrap: wrap; gap: 4px; margin-top: auto; }
+.chk { width: 34px; padding-right: 0 !important; }
+.t-click tr[data-cidrow] { cursor: pointer; }

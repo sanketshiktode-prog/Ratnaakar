@@ -31,14 +31,22 @@ Usernames are not case-sensitive. Passwords are.
 
 Re-uploading replaces only the dates the new file covers, so uploading a 7-day report every day is fine.
 
-### Creatives (ad-level report)
+### Creatives
 
-The **Creatives** tab shows spend, leads, QL, CPL, CPQL, site visits and EOI per Ad ID for Demand Gen and Meta (pick Google Search in the channel filter for Search ads).
+A **creative** is one image or idea. The same creative often runs as several ads (different Ad IDs) across Demand Gen and Meta campaigns and ad sets, so the Creatives tab works on two levels:
 
-- Both ads reports must include the **Ad ID** column: Google *Day, Campaign, Campaign type, Ad ID, Cost*; Meta *Campaign name, Day, Ad ID, Amount spent (INR)*.
-- Meta leads match to their ad through the CRM `ads_id` (or `utm_content`) field.
-- Demand Gen leads arrive with `ads_id = TBD`, so they match through their campaign when that campaign ran one ad. If a campaign runs several creatives, its leads stay on an "Ad not identified" line until the CRM receives the ad ID.
-- As `TeamPistol`, open Creatives and use **Add image** on a card to attach the creative (JPG or PNG; it is resized and saved to `creatives/<ad id>.jpg` in the repo), and type a name in the card's name box. Both go live straight away and need the GitHub token saved under Data & publish.
+- **By creative**: one card per creative with its total spend, leads, QL, CPL, CPQL and site visits across all its ads, a comparison table, and a breakdown by **platform, campaign, ad set or Ad ID**.
+- **By ad ID**: every Ad ID with its own numbers. As `TeamPistol`, tick ads here and assign them to a creative.
+
+Setting up (TeamPistol, needs the GitHub token saved under Data & publish; changes go live straight away):
+1. *By creative* → **New creative**: give it a name and an image (JPG/PNG, resized and saved to `creatives/` in the repo).
+2. *By ad ID (assign)* → tick every Ad ID that uses that creative → choose the creative → **Assign**.
+3. Rename, replace the image or delete from the creative's card.
+
+Data the tab needs:
+- Google report columns: *Day, Campaign, Campaign type, Ad ID, Cost* (add *Ad group* for the ad-set breakdown).
+- Meta report columns: *Campaign name, Day, Ad ID, Amount spent (INR)* (add *Ad set name* for the ad-set breakdown).
+- Meta leads map to their ad through the CRM `ads_id` (or `utm_content`). Demand Gen leads arrive with `ads_id = TBD`, so they map through their campaign when it ran one ad; a campaign with several ads keeps its leads on "Ad not identified" until the CRM receives the ad ID.
 
 ### Sales team routine
 

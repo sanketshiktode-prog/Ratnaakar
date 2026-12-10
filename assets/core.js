@@ -29,6 +29,9 @@
       leadIndex: {},
       ads: {},
       creatives: {},
+      creativeLib: {},
+      adCreative: {},
+      campSets: {},
       sales: [],
       salesRemoved: [],
       plan: {
@@ -226,7 +229,7 @@
     if (/lead number/.test(allHeads)) throw new Error('This is the CRM lead dump. Drop it in the CRM box.');
     var h = findHeader(rows, function (h) {
       var d = idx(h, DATE_COLS), c = idx(h, COST_COLS);
-      return (d >= 0 && c >= 0) ? { date: d, cost: c, camp: idx(h, CAMP_COLS), type: idx(h, ['campaign type']), ad: idx(h, ['ad id', 'ad_id', 'ads id']), adName: idx(h, ['ad name', 'ad_name']), heads: h } : null;
+      return (d >= 0 && c >= 0) ? { date: d, cost: c, camp: idx(h, CAMP_COLS), type: idx(h, ['campaign type']), ad: idx(h, ['ad id', 'ad_id', 'ads id']), adName: idx(h, ['ad name', 'ad_name']), adSet: idx(h, ['ad set name', 'ad set', 'ad group', 'ad group name']), heads: h } : null;
     });
     if (!h) throw new Error('Could not find a Day column and a Cost / Amount spent column in this file.');
     var isMetaShape = h.heads[h.cost].indexOf('amount spent') === 0 && h.type < 0;
@@ -251,6 +254,7 @@
       if (ad) {
         if (!ads[ad]) ads[ad] = { c: key, ch: ch };
         if (h.adName >= 0 && r[h.adName]) ads[ad].name = String(r[h.adName]).trim();
+        if (h.adSet >= 0 && r[h.adSet]) ads[ad].set = String(r[h.adSet]).trim();
       }
       var ak = d + '|' + key + '|' + ad;
       agg[ak] = (agg[ak] || 0) + v;
@@ -307,11 +311,11 @@
       id: col('lead number'), src: col('source'), st: col('lead status'), q: col('lead qualifying status'),
       created: col('created at date'), camp: col('campaign_name'), enq: col('enquiry'), proj: col('project name'),
       cust: col('customer'), dr: col('dead reason'), drc: col('dead reason comments'), vis: col('visited'),
-      strat: col('ad strategy'), adid: col('ads_id'), adname: col('ads_name'), utmc: col('utm_content')
+      strat: col('ad strategy'), adid: col('ads_id'), adname: col('ads_name'), utmc: col('utm_content'), adset: col('ads_set_name')
     };
     if (C.created < 0) throw new Error('The CRM file has no "Created At Date" column.');
     var kw = norm(settings.projectKeyword || '');
-    var seen = {}, agg = {}, index = {}, adNames = {}, n = 0, dropped = { otherProject: 0, noDate: 0, duplicate: 0 }, sources = {};
+    var seen = {}, agg = {}, index = {}, adNames = {}, adSets = {}, campSetN = {}, n = 0, dropped = { otherProject: 0, noDate: 0, duplicate: 0 }, sources = {};
     var get = function (r, i) { return i >= 0 && r[i] != null ? String(r[i]).trim() : ''; };
     for (var i = h.headerRow + 1; i < rows.length; i++) {
       var r = rows[i];
@@ -340,6 +344,11 @@
       var dr = get(r, C.dr);
       var ad = adId(get(r, C.adid)) || adId(get(r, C.utmc));
       if (ad && get(r, C.adname)) adNames[ad] = get(r, C.adname);
+      var aset = get(r, C.adset);
+      if (aset) {
+        if (ad) adSets[ad] = aset;
+        if (ck) { var cs = campSetN[ck] || (campSetN[ck] = {}); cs[aset] = (cs[aset] || 0) + 1; }
+      }
       index[id] = [d, src, fb, ck, flags, ad];
       var k = [d, src, fb, ck, status, q, dr, flags, vis, ad].join('\u0001');
       agg[k] = (agg[k] || 0) + 1;
@@ -357,7 +366,12 @@
       if (!to || p[0] > to) to = p[0];
     });
     out.sort(function (a, b) { return a.d < b.d ? -1 : a.d > b.d ? 1 : 0; });
-    return { rows: out, from: from, to: to, total: n, dropped: dropped, sources: sources, index: index, adNames: adNames };
+    var campSets = {};
+    Object.keys(campSetN).forEach(function (ck) {
+      var best = null; Object.keys(campSetN[ck]).forEach(function (s) { if (!best || campSetN[ck][s] > campSetN[ck][best]) best = s; });
+      campSets[ck] = best;
+    });
+    return { rows: out, from: from, to: to, total: n, dropped: dropped, sources: sources, index: index, adNames: adNames, adSets: adSets, campSets: campSets };
   }
 
   /* ---------- merging ---------- */
@@ -380,6 +394,8 @@
     Object.keys(parsed.index || {}).forEach(function (k) { data.leadIndex[k] = parsed.index[k]; });
     data.ads = data.ads || {};
     Object.keys(parsed.adNames || {}).forEach(function (a) { data.ads[a] = Object.assign({}, data.ads[a] || {}, { crmName: parsed.adNames[a] }); });
+    Object.keys(parsed.adSets || {}).forEach(function (a) { data.ads[a] = Object.assign({}, data.ads[a] || {}, { crmSet: parsed.adSets[a] }); });
+    data.campSets = Object.assign({}, data.campSets || {}, parsed.campSets || {});
     data.leads.sort(function (a, b) { return a.d < b.d ? -1 : a.d > b.d ? 1 : 0; });
     data.sources.crm = { file: fileName, rows: parsed.total, from: parsed.from, to: parsed.to, at: new Date().toISOString() };
   }
@@ -507,6 +523,11 @@
     if (ch !== 'meta' && c && campAds[c] && campAds[c].length === 1) return campAds[c][0];
     return '';
   }
+  // Ad set (Meta) / ad group (Google) of an ad: from the ads report, else the CRM.
+  function adSet(data, ad) {
+    var a = (data.ads || {})[ad] || {};
+    return a.set || a.crmSet || (a.c && (data.campSets || {})[a.c]) || '';
+  }
   function facts(data, f) {
     var s = data.settings;
     var campAds = campaignAds(data);
@@ -619,7 +640,7 @@
     fmtDay: fmtDay, fmtDayY: fmtDayY, fmtMonth: fmtMonth, fmtWeek: fmtWeek,
     readTable: readTable, parseDelimited: parseDelimited, decodeBytes: decodeBytes,
     parseSpend: parseSpendAnySheet, parseCRM: parseCRM, mergeSpend: mergeSpend, mergeLeads: mergeLeads,
-    readSheets: readSheets, adId: adId, parseSales: parseSales, mergeSales: mergeSales, unionSales: unionSales, salesChannel: salesChannel, fixDate: fixDate,
+    readSheets: readSheets, adId: adId, adSet: adSet, parseSales: parseSales, mergeSales: mergeSales, unionSales: unionSales, salesChannel: salesChannel, fixDate: fixDate,
     campaignKey: campaignKey, leadChannel: leadChannel, facts: facts, group: group, total: total,
     periodKey: periodKey, periodsBetween: periodsBetween, periodBounds: periodBounds, periodLabel: periodLabel,
     dataSpan: dataSpan, planTotals: planTotals, emptyM: emptyM, derive: derive
