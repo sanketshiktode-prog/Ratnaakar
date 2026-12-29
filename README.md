@@ -29,7 +29,7 @@ Usernames are not case-sensitive. Passwords are.
 3. Visits, VCM, EOI and bookings come from the sales team's upload (below). Use **Manual adjustments** only for corrections.
 4. Check the Overall tab, then click **Publish**.
 
-Re-uploading replaces only the dates the new file covers, so uploading a 7-day report every day is fine.
+Re-uploading replaces only the dates and campaigns the new file covers (a campaign missing from the file keeps its earlier spend and is named in a warning), so uploading a 7-day report every day is fine.
 
 ### Creatives
 
