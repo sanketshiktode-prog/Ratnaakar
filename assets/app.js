@@ -877,9 +877,10 @@
           S.uploadMsg.crm = { text: 'Read ' + p.total + ' leads, ' + C.fmtDay(p.from) + ' to ' + C.fmtDayY(p.to) + '.' + (drop.length ? ' ' + drop.join(', ') + '.' : '') + (unmapped.length ? ' Not counted (not performance marketing): ' + unmapped.join(', ') + '.' : '') };
         } else {
           var sp = C.parseSpend(table, kind);
-          C.mergeSpend(S.data, sp, kind, file.name);
+          var kept = C.mergeSpend(S.data, sp, kind, file.name);
           var perDay = sp.total / (C.dayDiff(sp.from, sp.to) + 1);
-          S.uploadMsg[kind] = { text: 'Read ' + sp.rows.length + ' rows' + (sp.adCount ? ' across ' + sp.adCount + ' ads' : ', no Ad ID column (Creatives tab will not get this spend)') + ', ' + C.fmtDay(sp.from) + ' to ' + C.fmtDayY(sp.to) + ', ' + inr(sp.total) + ' (money read from "' + sp.mapping.cost + '").' + (perDay > 500000 ? ' Check this: that is over ₹5 L a day.' : '') };
+          S.uploadMsg[kind] = { text: 'Read ' + sp.rows.length + ' rows' + (sp.adCount ? ' across ' + sp.adCount + ' ads' : ', no Ad ID column (Creatives tab will not get this spend)') + ', ' + C.fmtDay(sp.from) + ' to ' + C.fmtDayY(sp.to) + ', ' + inr(sp.total) + ' (money read from "' + sp.mapping.cost + '").' + (perDay > 500000 ? ' Check this: that is over ₹5 L a day.' : '') +
+            (kept.length ? ' WARNING: ' + kept.length + ' campaign(s) are missing from this file, so their earlier spend was kept and is not updated: ' + kept.map(function (k) { return campLabel(k.key).short + ' (' + inr(k.total) + ', up to ' + C.fmtDay(k.to) + ')'; }).join(', ') + '. Download the report with all campaigns and accounts, then upload it again.' : '') };
         }
         S.data.updatedAt = new Date().toISOString();
         var span = C.dataSpan(S.data);

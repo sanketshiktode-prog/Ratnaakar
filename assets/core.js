@@ -383,8 +383,17 @@
   function mergeSpend(data, parsed, platform, fileName) {
     var chs = platform === 'meta' ? ['meta'] : ['gsearch', 'gdg'];
     var chOf = function (row) { var c = data.campaigns[row.c] || parsed.campaigns[row.c]; return c ? c.ch : null; };
+    // Only campaigns present in the new file are replaced. A campaign the file leaves out (filtered report,
+    // other ads account) keeps its earlier spend and is reported back, so spend never disappears silently.
+    var kept = {};
     data.spend = data.spend.filter(function (r) {
-      return !(r.d >= parsed.from && r.d <= parsed.to && chs.indexOf(chOf(r)) >= 0);
+      if (!(r.d >= parsed.from && r.d <= parsed.to && chs.indexOf(chOf(r)) >= 0)) return true;
+      if (parsed.campaigns[r.c]) return false;
+      if (r.v) {
+        var k = kept[r.c] || (kept[r.c] = { key: r.c, name: (data.campaigns[r.c] || {}).name || r.c, total: 0, to: r.d });
+        k.total += r.v; if (r.d > k.to) k.to = r.d;
+      }
+      return true;
     });
     Object.keys(parsed.campaigns).forEach(function (k) { data.campaigns[k] = parsed.campaigns[k]; });
     data.ads = data.ads || {};
@@ -392,6 +401,7 @@
     data.spend = data.spend.concat(parsed.rows);
     data.spend.sort(function (a, b) { return a.d < b.d ? -1 : a.d > b.d ? 1 : 0; });
     data.sources[platform] = { file: fileName, rows: parsed.rows.length, from: parsed.from, to: parsed.to, total: parsed.total, at: new Date().toISOString(), costColumn: parsed.mapping.cost };
+    return Object.keys(kept).map(function (k) { return kept[k]; });
   }
   function mergeLeads(data, parsed, fileName) {
     data.leads = data.leads.filter(function (r) { return r.d < parsed.from || r.d > parsed.to; }).concat(parsed.rows);
